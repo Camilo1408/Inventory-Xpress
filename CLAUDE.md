@@ -11,11 +11,15 @@ Sistema web de gestión de inventario para cualquier negocio que maneje insumos 
   **SQLite real** (no mocks): `vitest.global-setup.ts` crea una base plantilla con `prisma db push`
   y cada archivo trabaja sobre su copia. Su primer import debe ser `@/test/db`, que fija
   `TURSO_DATABASE_URL` antes de que cargue `@/lib/db`. Nunca tocan `inventario.db` ni Turso.
+- `pnpm test:coverage` — Lo mismo con cobertura. El CI falla si baja del umbral de
+  `vitest.config.ts`; al subir la cobertura se sube el umbral, nunca se baja.
+- `node scripts/perf/seed-perf.mjs` y `node scripts/perf/measure.mjs` — Base local de volumen
+  (2 000 productos, 500 000 movimientos) y tiempos de las pantallas con el build de producción.
 - `pnpm docs:pdf` — Regenera `DOCUMENTACION_COMPLETA_DEL_PROYECTO.pdf` y `MANUAL_DE_USUARIO.pdf`
   desde sus `.md` (Chrome o Edge headless; `CHROME_PATH` para otro). Correrlo en el mismo cambio
   que toque esos `.md` o `docs/img/`.
 - CI (`.github/workflows/ci.yml`) en cada PR y push a `main`: `tsc`, ESLint con **0 errores**,
-  Vitest, `pnpm build` y `pnpm audit --prod --audit-level critical`. Sin secretos: SQLite vacía.
+  Vitest con cobertura, `pnpm build` y `pnpm audit --prod --audit-level critical`. Sin secretos: SQLite vacía.
   Un segundo job, **Integración con Nómina**, levanta las dos aplicaciones en modo integrado con
   la rama `main` de Nómina Xpress y corre sus pruebas de `e2e-integracion/` (entrada desde Nómina,
   permisos por rol y revocación de sesión). Si falla sin que Nómina haya cambiado, el contrato
