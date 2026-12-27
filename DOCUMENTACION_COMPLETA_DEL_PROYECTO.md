@@ -215,6 +215,7 @@ inventario-restaurante/
 ├── scripts/
 │   ├── provision-client.mjs   # Alta de cliente (crea BD Turso, schema, seed)
 │   ├── db-dump.mjs / db-restore.mjs / db-verify.mjs   # Backups y restauración
+│   ├── reconcile-stock.mjs    # Conciliación de stock (solo lectura)
 │   ├── backup-preflight.mjs   # Chequeo registry ↔ DB_TARGETS
 │   └── apply-turso-sql.mjs    # Aplica un .sql a una BD Turso
 ├── .github/workflows/backup-db.yml   # Backup semanal per-cliente
@@ -424,6 +425,9 @@ Role     1─N User              (customRole; solo standalone)
    (`src/lib/idempotency.ts`). La respuesta repetida es 200 en vez de 201.
    Los filtros por fecha (movimientos, auditoría, reportes) usan jornadas de 6:00 a 5:59 con
    `businessRangeFilter` de `src/lib/dates.ts`; nunca `T23:59:59`.
+   `node scripts/reconcile-stock.mjs` compara el stock con la suma de movimientos y lista
+   descuadrados y negativos. Es de solo lectura: corregir es decisión de una persona, con un
+   ajuste desde la aplicación.
 2. En **modo integrated** no hay tabla de usuarios: `userId`/`userName` en los movimientos
    son *strings* copiados del JWT (no claves foráneas).
 3. El `slug` de una categoría es **estable**: se genera una vez al crear y no cambia aunque
