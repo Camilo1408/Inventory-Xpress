@@ -17,6 +17,7 @@ import { prisma } from "@/lib/db";
 import { authorizeCredentials } from "@/lib/login";
 import { lockedUsernames } from "@/lib/login-throttle";
 import { passwordFingerprint } from "@/lib/password";
+import { ALL_PERMISSION_KEYS } from "@/lib/roles";
 import { refreshStandaloneSession } from "@/lib/standalone-session";
 import { PATCH as patchUser } from "@/app/api/admin/users/[id]/route";
 import { POST as createUser } from "@/app/api/admin/users/route";
@@ -24,7 +25,6 @@ import { POST as unlock } from "@/app/api/admin/users/[id]/unlock/route";
 import { PATCH as patchProfile } from "@/app/api/profile/route";
 
 const GOOD = "clave-correcta";
-const MANAGE = "inventory:users:manage";
 let user: { id: string; passwordHash: string };
 
 const login = (username: string, password: string, ip = "1.2.3.4") =>
@@ -41,7 +41,7 @@ beforeEach(async () => {
   user = await prisma.user.create({
     data: { username: "ana", name: "Ana", role: "ADMIN", passwordHash: await bcrypt.hash(GOOD, 4) },
   });
-  session = testUser([MANAGE], "SUPERADMIN");
+  session = testUser([...ALL_PERMISSION_KEYS], "SUPERADMIN");
 });
 
 afterAll(async () => {

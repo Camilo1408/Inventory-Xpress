@@ -537,7 +537,9 @@ inventario diario. Renombrar una categoría **no** cambia su identificador inter
 **Otras acciones:** editar, activar/desactivar, restablecer contraseñas y **desbloquear** a quien
 agotó sus intentos de inicio de sesión.
 
-**Errores / situaciones comunes:** nombre de usuario repetido (debe ser único); los cambios
+**Errores / situaciones comunes:** nombre de usuario repetido (debe ser único); no puede dar
+permisos que usted no tiene, gestionar a alguien con más permisos que usted ni cambiar su propio
+rol, estado o permisos; los cambios
 de rol/permisos aplican de inmediato en standalone.
 **Recomendación:** asigne el **rol más restrictivo** que permita el trabajo de la persona.
 

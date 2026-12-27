@@ -21,6 +21,7 @@ interface UserData {
 }
 
 interface Props {
+  currentUserId: string;
   users: UserData[];
   roles: RoleData[];
   baseRoles: BaseRoleInfo[];
@@ -35,7 +36,7 @@ const baseRoleBadge: Record<string, string> = {
   EMPLOYEE:   "bg-slate-100 text-slate-600 border-0",
 };
 
-export function UsuariosClient({ users, roles, baseRoles, catalog }: Props) {
+export function UsuariosClient({ currentUserId, users, roles, baseRoles, catalog }: Props) {
   const router = useRouter();
 
   // Modal state (crear/editar unificado)
@@ -65,6 +66,8 @@ export function UsuariosClient({ users, roles, baseRoles, catalog }: Props) {
   }, [catalog]);
 
   const isSuperadmin = baseRole === "SUPERADMIN";
+  // Nadie se cambia a sí mismo el rol, el estado ni los permisos (la API también lo impide).
+  const isSelf = mode === "edit" && editingId === currentUserId;
 
   // Permisos "fuente" (rol personalizado si aplica, si no el rol base).
   const sourcePerms = useMemo<Set<string>>(() => {
@@ -125,10 +128,12 @@ export function UsuariosClient({ users, roles, baseRoles, catalog }: Props) {
       ...(mode === "create" && { username: username.trim(), password }),
       ...(mode === "edit" && password && { password }),
       name: name.trim() || undefined,
-      role: baseRole,
-      customRoleId: customRoleId === NO_CUSTOM ? null : customRoleId,
-      permsGrant: [...grant],
-      permsRevoke: [...revoke],
+      ...(!isSelf && {
+        role: baseRole,
+        customRoleId: customRoleId === NO_CUSTOM ? null : customRoleId,
+        permsGrant: [...grant],
+        permsRevoke: [...revoke],
+      }),
     };
     const res = mode === "create"
       ? await fetch("/api/admin/users", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) })
@@ -211,7 +216,7 @@ export function UsuariosClient({ users, roles, baseRoles, catalog }: Props) {
                 <Button size="sm" variant="ghost" title="Editar" onClick={() => openEdit(u)}>
                   <Pencil className="w-4 h-4 text-slate-400" />
                 </Button>
-                <Button size="sm" variant="ghost" title={u.active ? "Desactivar" : "Activar"} onClick={() => handleToggle(u)}>
+                <Button size="sm" variant="ghost" title={u.active ? "Desactivar" : "Activar"} disabled={u.id === currentUserId} onClick={() => handleToggle(u)}>
                   {u.active
                     ? <UserX className="w-4 h-4 text-amber-500" />
                     : <UserCheck className="w-4 h-4 text-emerald-500" />}
@@ -274,6 +279,7 @@ export function UsuariosClient({ users, roles, baseRoles, catalog }: Props) {
                       <Button
                         size="sm" variant="ghost"
                         title={u.active ? "Desactivar" : "Activar"}
+                        disabled={u.id === currentUserId}
                         onClick={() => handleToggle(u)}
                       >
                         {u.active
@@ -306,6 +312,11 @@ export function UsuariosClient({ users, roles, baseRoles, catalog }: Props) {
               <Label>Nombre (opcional)</Label>
               <Input value={name} onChange={(e) => setName(e.target.value)} placeholder="Nombre completo" />
             </div>
+            {isSelf ? (
+              <p className="bg-slate-50 border border-slate-200 rounded-md p-3 text-sm text-slate-600">
+                No puedes cambiar tu propio rol, estado ni permisos. Tu contraseña se cambia desde <strong>Mi perfil</strong>.
+              </p>
+            ) : (<>
             <div className="space-y-1.5">
               <Label className="flex items-center gap-1.5">
                 <KeyRound className="w-3.5 h-3.5 text-slate-400" />
@@ -401,6 +412,7 @@ export function UsuariosClient({ users, roles, baseRoles, catalog }: Props) {
                 ))}
               </div>
             )}
+            </>)}
           </div>
           <DialogFooter>
             <Button variant="outline" onClick={() => setOpen(false)}>Cancelar</Button>

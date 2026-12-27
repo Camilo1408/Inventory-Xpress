@@ -4,7 +4,9 @@ import { prisma } from "@/lib/db";
 import { canManageUsers } from "@/lib/permissions";
 import { sanitizePermissionKeys } from "@/lib/roles";
 import { uniqueSlug } from "@/lib/slug";
+import { auditInTx } from "@/lib/audit";
 import { config } from "@/lib/config";
+import { grantKeysError } from "@/lib/delegation";
 import { z } from "zod";
 import { parseBody } from "@/lib/api-body";
 
@@ -57,17 +59,24 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: "El nombre del rol es requerido" }, { status: 400 });
   }
 
-  const existingSlugs = new Set((await prisma.role.findMany({ select: { slug: true } })).map((r) => r.slug));
-  const slug = uniqueSlug(body.name.trim(), existingSlugs);
+  const name = body.name.trim();
   const permissions = sanitizePermissionKeys(body.permissions);
+  const above = grantKeysError(session.user, permissions);
+  if (above) return NextResponse.json({ error: above }, { status: 403 });
 
-  const role = await prisma.role.create({
-    data: {
-      name: body.name.trim(),
-      slug,
-      description: body.description?.trim() || null,
-      permissions: JSON.stringify(permissions),
-    },
+  const existingSlugs = new Set((await prisma.role.findMany({ select: { slug: true } })).map((r) => r.slug));
+  const slug = uniqueSlug(name, existingSlugs);
+
+  const role = await prisma.$transaction(async (tx) => {
+    const created = await tx.role.create({
+      data: { name, slug, description: body.description?.trim() || null, permissions: JSON.stringify(permissions) },
+    });
+    await auditInTx(tx, {
+      action: "role.create", entityType: "Role", entityId: created.id,
+      userId: session.user.id, userName: session.user.name ?? session.user.username,
+      summary: `Creó el rol "${name}" (${permissions.length} permisos)`,
+    });
+    return created;
   });
 
   return NextResponse.json({ role }, { status: 201 });

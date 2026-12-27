@@ -1,3 +1,4 @@
+import type { Prisma } from "@/generated/prisma/client";
 import { prisma } from "./db";
 
 /** Retención de auditoría: 6 meses. Lo más antiguo se purga. */
@@ -19,25 +20,33 @@ interface AuditInput {
   result?: "success" | "denied";
 }
 
+const toRow = (input: AuditInput) => ({
+  action: input.action,
+  entityType: input.entityType,
+  entityId: input.entityId ?? null,
+  categoryId: input.categoryId ?? null,
+  categoryName: input.categoryName ?? null,
+  userId: input.userId,
+  userName: input.userName,
+  summary: input.summary,
+  result: input.result ?? "success",
+});
+
+/**
+ * Registra el evento en la misma transacción que la operación: o quedan los dos o ninguno.
+ * A diferencia de `audit()`, si falla, la operación también se revierte.
+ */
+export async function auditInTx(tx: Prisma.TransactionClient, input: AuditInput): Promise<void> {
+  await tx.auditLog.create({ data: toRow(input) });
+}
+
 /**
  * Registra un evento de auditoría liviano. Nunca lanza: la auditoría no debe
  * romper la operación principal. Aplica purga probabilística de retención.
  */
 export async function audit(input: AuditInput): Promise<void> {
   try {
-    await prisma.auditLog.create({
-      data: {
-        action: input.action,
-        entityType: input.entityType,
-        entityId: input.entityId ?? null,
-        categoryId: input.categoryId ?? null,
-        categoryName: input.categoryName ?? null,
-        userId: input.userId,
-        userName: input.userName,
-        summary: input.summary,
-        result: input.result ?? "success",
-      },
-    });
+    await prisma.auditLog.create({ data: toRow(input) });
     // Purga liviana (~5% de las escrituras) para mantener la tabla acotada a 6 meses.
     if (Math.random() < 0.05) {
       await prisma.auditLog.deleteMany({ where: { createdAt: { lt: retentionCutoff() } } });

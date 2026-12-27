@@ -138,6 +138,11 @@ integrated llegan firmados en el JWT de Nómina Xpress.
 pasa por `password.ts` (mínimo 10 caracteres). El JWT lleva una huella de la clave: cambiarla
 cierra las sesiones de ese usuario.
 
+**Techo de delegación** (`src/lib/delegation.ts`): toda ruta que cree o cambie usuarios, roles o
+permisos pasa por `targetError` / `grantError`, y deja su auditoría en la misma transacción con
+`auditInTx`. Dentro de una transacción la **primera operación debe ser una escritura** (toma el
+turno); si se lee antes, dos peticiones simultáneas ven el mismo valor.
+
 **Verificación de sesión contra Nómina (modo integrated, I-H1b).** El callback `jwt()` de
 `auth.config.ts` llama `applyNominaSession()` (`src/lib/session-check.ts`): pregunta a
 `${NOMINA_APP_URL}/api/inventory-permissions/session` si la sesión sigue vigente y por los

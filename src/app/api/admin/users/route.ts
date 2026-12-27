@@ -4,7 +4,10 @@ import { prisma } from "@/lib/db";
 import { canManageUsers } from "@/lib/permissions";
 import { isBaseRole, sanitizePermissionKeys } from "@/lib/roles";
 import { hashPassword, passwordField, passwordProblem } from "@/lib/password";
+import { auditInTx } from "@/lib/audit";
 import { config } from "@/lib/config";
+import { grantError } from "@/lib/delegation";
+import { isPrismaError } from "@/lib/http-error";
 import { z } from "zod";
 import { parseBody } from "@/lib/api-body";
 
@@ -61,29 +64,35 @@ export async function POST(req: Request) {
   const weak = passwordProblem(body.password);
   if (weak) return NextResponse.json({ error: weak }, { status: 400 });
 
-  const role = isBaseRole(body.role) ? body.role : "EMPLOYEE";
-  const customRoleId = await resolveCustomRoleId(body.customRoleId);
+  const username = body.username.trim();
+  const customRole = body.customRoleId ? await prisma.role.findUnique({ where: { id: body.customRoleId } }) : null;
+  const access = {
+    role: isBaseRole(body.role) ? body.role : "EMPLOYEE",
+    permsGrant: JSON.stringify(sanitizePermissionKeys(body.permsGrant)),
+    permsRevoke: JSON.stringify(sanitizePermissionKeys(body.permsRevoke)),
+  };
+  const above = grantError(session.user, { ...access, customRole });
+  if (above) return NextResponse.json({ error: above }, { status: 403 });
 
   const passwordHash = await hashPassword(body.password);
-  const user = await prisma.user.create({
-    data: {
-      username: body.username.trim(),
-      passwordHash,
-      name: body.name?.trim() ?? null,
-      role,
-      customRoleId,
-      permsGrant:  JSON.stringify(sanitizePermissionKeys(body.permsGrant)),
-      permsRevoke: JSON.stringify(sanitizePermissionKeys(body.permsRevoke)),
-    },
-    select: { id: true, username: true, name: true, role: true, active: true },
-  });
-
-  return NextResponse.json({ user }, { status: 201 });
-}
-
-/** Valida que el customRoleId exista; devuelve null si no aplica o no existe. */
-async function resolveCustomRoleId(id: string | null | undefined): Promise<string | null> {
-  if (!id) return null;
-  const role = await prisma.role.findUnique({ where: { id }, select: { id: true } });
-  return role?.id ?? null;
+  try {
+    const user = await prisma.$transaction(async (tx) => {
+      const created = await tx.user.create({
+        data: { username, passwordHash, name: body.name?.trim() ?? null, customRoleId: customRole?.id ?? null, ...access },
+        select: { id: true, username: true, name: true, role: true, active: true },
+      });
+      await auditInTx(tx, {
+        action: "user.create", entityType: "User", entityId: created.id,
+        userId: session.user.id, userName: session.user.name ?? session.user.username,
+        summary: `Creó al usuario @${username} (${access.role}${customRole ? `, rol ${customRole.name}` : ""})`,
+      });
+      return created;
+    });
+    return NextResponse.json({ user }, { status: 201 });
+  } catch (err) {
+    if (isPrismaError(err, "P2002")) {
+      return NextResponse.json({ error: "Ese nombre de usuario ya existe" }, { status: 409 });
+    }
+    throw err;
+  }
 }

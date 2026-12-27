@@ -22,6 +22,11 @@ const ACTION_LABEL: Record<string, string> = {
   "access.denied": "Acceso denegado",
   "auth.login_failed": "Inicio de sesión fallido",
   "auth.unlock": "Inicio de sesión desbloqueado",
+  "user.create": "Usuario creado",
+  "user.edit": "Usuario editado",
+  "role.create": "Rol creado",
+  "role.edit": "Rol editado",
+  "role.delete": "Rol eliminado",
 };
 
 const ACTION_BADGE: Record<string, string> = {
@@ -38,6 +43,11 @@ const ACTION_BADGE: Record<string, string> = {
   "access.denied": "bg-red-100 text-red-700 border-0",
   "auth.login_failed": "bg-red-100 text-red-700 border-0",
   "auth.unlock": "bg-amber-100 text-amber-700 border-0",
+  "user.create": "bg-violet-100 text-violet-700 border-0",
+  "user.edit": "bg-amber-100 text-amber-700 border-0",
+  "role.create": "bg-violet-100 text-violet-700 border-0",
+  "role.edit": "bg-amber-100 text-amber-700 border-0",
+  "role.delete": "bg-red-100 text-red-700 border-0",
 };
 
 export default async function AuditoriaPage({

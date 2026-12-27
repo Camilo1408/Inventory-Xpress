@@ -772,7 +772,8 @@ Retención de **180 días** (6 meses); ver §21.
   sesión), `403` (sin permiso o feature desactivada), `404` (no encontrado), `409`
   (conflicto de estado — p. ej. corregir un movimiento con la jornada cerrada), `201` (creado).
 - El cliente muestra los errores con *toasts* (`sonner`), leyendo el campo `error`.
-- **La auditoría nunca rompe la operación:** si falla el registro, hace `console.error` y la
+- **La auditoría nunca rompe la operación** (salvo en usuarios y roles, que la escriben en la
+  misma transacción con `auditInTx`: sin rastro no hay cambio): si falla el registro, hace `console.error` y la
   operación principal continúa (`audit.ts`).
 - El **webhook de sincronización con Nómina** es *best-effort*: si Nómina no responde, no
   falla la creación de la categoría.
@@ -801,11 +802,17 @@ Retención de **180 días** (6 meses); ver §21.
    en scripts. La API y los archivos reciben la política base desde `next.config.ts`; ninguna
    respuesta lleva dos políticas. Los estilos en línea siguen permitidos (Radix y sonner).
 
+9. **Techo de delegación** (standalone, `src/lib/delegation.ts`): nadie otorga permisos ni roles
+   que no tiene, nadie gestiona (editar, restablecer la clave, desactivar, desbloquear) a quien
+   tiene más que él, y nadie se cambia a sí mismo el rol, el estado o los permisos. Siempre
+   queda un SUPERADMIN activo, aunque dos se degraden a la vez.
+
 ## 21. Auditabilidad y trazabilidad
 
 - Módulo `src/lib/audit.ts` + tabla `AuditLog` + panel `/auditoria`.
 - Acciones registradas: `daily.open`, `daily.close`, `daily.reopen`, `daily.edit`,
-  `movement.edit`, `movement.delete`, `category.create`,
+  `movement.edit`, `movement.delete`, `category.create`, `user.create`, `user.edit`, `role.create`,
+  `role.edit`, `role.delete`, `auth.login_failed`, `auth.unlock`,
   `category.permissions.autocreate`, `access.denied`.
 - Cada registro guarda acción, tipo/ID de entidad, categoría, usuario, resumen legible y
   resultado (`success`/`denied`).

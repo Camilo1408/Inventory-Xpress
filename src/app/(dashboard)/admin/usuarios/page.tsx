@@ -69,6 +69,7 @@ export default async function UsuariosPage() {
         <p className="text-slate-500 text-sm mt-1">Crea usuarios y asigna roles y permisos individuales.</p>
       </div>
       <UsuariosClient
+        currentUserId={session.user.id}
         users={usersData}
         roles={rolesData}
         baseRoles={baseRoles}
