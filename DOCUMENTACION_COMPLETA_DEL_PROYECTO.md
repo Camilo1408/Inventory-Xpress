@@ -807,6 +807,10 @@ Retención de **180 días** (6 meses); ver §21.
    tiene más que él, y nadie se cambia a sí mismo el rol, el estado o los permisos. Siempre
    queda un SUPERADMIN activo, aunque dos se degraden a la vez.
 
+10. **Subida de imágenes** (`src/lib/image-upload.ts`): el tipo sale de los primeros bytes del
+    archivo (JPEG, PNG, WebP o GIF; SVG no), nunca del `Content-Type` declarado, y la lectura se
+    corta al pasar de 5 MB.
+
 ## 21. Auditabilidad y trazabilidad
 
 - Módulo `src/lib/audit.ts` + tabla `AuditLog` + panel `/auditoria`.

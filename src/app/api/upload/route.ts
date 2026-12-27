@@ -1,20 +1,8 @@
 import { put } from "@vercel/blob";
 import { NextResponse } from "next/server";
 import { auth } from "@/lib/auth";
+import { MAX_IMAGE_BYTES, detectImageType, readCapped } from "@/lib/image-upload";
 import { canCreateProducts, canEditProducts } from "@/lib/permissions";
-
-// Validación server-side (el cliente ya filtra image/* y 5MB, pero eso es
-// bypasseable llamando a la API directo): allowlist de tipos de imagen,
-// límite de tamaño real del cuerpo y filename saneado. El blob es público,
-// así que sin esto cualquier usuario con permiso de productos podría alojar
-// contenido arbitrario o sobrescribir imágenes existentes.
-const MAX_SIZE_BYTES = 5 * 1024 * 1024; // 5MB — mismo límite que el cliente
-const ALLOWED_TYPES: Record<string, string> = {
-  "image/jpeg": "jpg",
-  "image/png": "png",
-  "image/webp": "webp",
-  "image/gif": "gif",
-};
 
 /** Base del filename sin rutas ni caracteres raros, acotada en longitud. */
 function sanitizeFilename(raw: string): string {
@@ -33,27 +21,13 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: "Sin permiso" }, { status: 403 });
   }
 
-  const contentType = req.headers.get("content-type")?.split(";")[0].trim().toLowerCase() ?? "";
-  const ext = ALLOWED_TYPES[contentType];
-  if (!ext) {
-    return NextResponse.json(
-      { error: "Tipo de archivo no permitido (solo JPEG, PNG, WebP o GIF)" },
-      { status: 400 }
-    );
-  }
-
-  if (!req.body) {
-    return NextResponse.json({ error: "No se recibió archivo" }, { status: 400 });
-  }
-
-  // Leer el cuerpo completo para medir el tamaño REAL (Content-Length es
-  // declarativo y puede mentir u omitirse con transfer-encoding chunked).
-  const buffer = await req.arrayBuffer();
-  if (buffer.byteLength === 0) {
-    return NextResponse.json({ error: "No se recibió archivo" }, { status: 400 });
-  }
-  if (buffer.byteLength > MAX_SIZE_BYTES) {
-    return NextResponse.json({ error: "La imagen no puede superar 5MB" }, { status: 400 });
+  // El tipo sale de los bytes del archivo: el `Content-Type` lo elige quien lo envía.
+  const bytes = await readCapped(req, MAX_IMAGE_BYTES);
+  if (!bytes) return NextResponse.json({ error: "La imagen no puede superar 5MB" }, { status: 413 });
+  if (bytes.byteLength === 0) return NextResponse.json({ error: "No se recibió archivo" }, { status: 400 });
+  const type = detectImageType(bytes);
+  if (!type) {
+    return NextResponse.json({ error: "El archivo no es una imagen JPEG, PNG, WebP o GIF" }, { status: 400 });
   }
 
   const { searchParams } = new URL(req.url);
@@ -61,9 +35,9 @@ export async function POST(req: Request) {
 
   // addRandomSuffix evita que una subida sobrescriba el blob de otro producto
   // que casualmente (o a propósito) use el mismo nombre de archivo.
-  const blob = await put(`products/${filename}.${ext}`, buffer, {
+  const blob = await put(`products/${filename}.${type.ext}`, Buffer.from(bytes), {
     access: "public",
-    contentType,
+    contentType: type.contentType,
     addRandomSuffix: true,
   });
   return NextResponse.json(blob);
