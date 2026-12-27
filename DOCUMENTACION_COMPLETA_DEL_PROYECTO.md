@@ -349,7 +349,17 @@ Las de integración cubren las reglas de negocio del Plan de Calidad:
 Toda prueba de integración termina con `expectLedger`: el stock actual debe ser igual al
 stock de partida más la suma de sus movimientos.
 
-### 11.1.b Pruebas de navegador (Playwright)
+### 11.1.b Pruebas de propiedades y de mutación
+
+- **Propiedades** (`fast-check`, corren con `pnpm test`): secuencias al azar de movimientos,
+  correcciones y acciones de jornada. Para cualquiera de ellas, stock = inicial + suma de
+  movimientos y ningún movimiento lo deja negativo. Para buscar más casos:
+  `FC_SEED=123 FC_RUNS=500 pnpm vitest run stock.property`. `fc.assert` siempre lleva `await`.
+- **Mutación** (`pnpm test:mutation`, unos 2 minutos, fuera del CI): Stryker cambia el código a
+  propósito y comprueba que alguna prueba falle. Falla por debajo del 80 %. Correrla al tocar
+  stock, jornada, botellas, fechas o permisos.
+
+### 11.1.c Pruebas de navegador (Playwright)
 
 `pnpm build` y luego `pnpm test:e2e` corren `e2e/` contra el build de producción en modo
 standalone, con una SQLite efímera (`e2e.db`) y los usuarios demo. Comprueban que un script
@@ -928,12 +938,14 @@ de hoy). Resumen del **modelo destino**:
 - El backup **no** respalda imágenes de producto (Vercel Blob), solo bases de datos.
 - El sync de permisos por categoría con Nómina está **pendiente del lado de Nómina** (el
   inventario ya expone el endpoint y el webhook).
+- El stock de un producto numérico puede quedar **negativo al abrir una jornada, corregir su
+  conteo inicial o descartarla**, si ese conteo contradice los movimientos ya registrados del
+  día. Es visible en la pantalla y el cierre lo corrige. Ningún movimiento lo deja negativo.
 - Cambiar feature flags requiere **rebuild** (no es runtime puro).
 - El almacenamiento de backups es GitHub Actions Artifacts (aún **no** Cloudflare R2).
 
 ## 26. Posibles mejoras futuras
 
-- Suite de tests automatizados y CI de calidad más estricto.
 - Hacer configurable por cliente el conjunto de subcategorías con control por botella
   (hoy fijo en `cocteles`).
 - Migrar el almacenamiento de backups a Cloudflare R2 al crecer el número de clientes e

@@ -19,6 +19,7 @@ overrides:
   # Solo desarrollo y CI:
   "minimatch@^10 || ^11": ^11.0.8 # eslint-config-next
   "cross-spawn@^7": ^7.1.2 # eslint
+  "qs@^6": ^6.16.1 # @stryker-mutator/core
   # CLI de Prisma (build y `db push`); la aplicación en ejecución no las carga:
   "effect@^3": ^3.22.1
   "mysql2@^3": ^3.25.0

@@ -1,10 +1,11 @@
 import { auth } from "@/lib/auth";
 import { prisma } from "@/lib/db";
 import { canDailyCategory, canDoStockCount, canReopenDailyInventory, type DailyAction } from "@/lib/permissions";
-import { isBottleTrackedSlug, isBottleLevel, isShotsCopeoTrackedSlug, bottleStock } from "@/lib/bottle";
+import { isBottleTrackedSlug, isBottleLevel, isShotsCopeoTrackedSlug } from "@/lib/bottle";
 import { audit, auditInTx } from "@/lib/audit";
 import { HttpError } from "@/lib/http-error";
 import { roundQty } from "@/lib/quantity";
+import { planBottleClose, planNumericClose, type CloseStock } from "@/lib/daily-close";
 import { handleHttpErrors } from "@/lib/route-errors";
 import { lockRow, writeTx } from "@/lib/write-tx";
 import { NextRequest, NextResponse } from "next/server";
@@ -393,28 +394,27 @@ export async function PATCH(
         );
       }
 
+      const stockOf = (item: { id: string; productId: string }): CloseStock => ({
+        currentStock: stockByProduct.get(item.productId) ?? 0,
+        previousClose: autoSumByItem.get(item.id) ?? 0,
+        laterNet: later.get(item.productId) ?? 0,
+      });
+
       // Pre-cálculo de NR (manual + auto-derivado) y validación de la justificación.
       const computed = finalCounts
         .map((fc) => ({ fc, item: inventory.items.find((i) => i.productId === fc.productId) }))
         .filter((c): c is { fc: FinalCountItem; item: (typeof inventory.items)[number] } => !!c.item)
         .filter((c) => !bottleProductIds.has(c.fc.productId)) // los de botella se procesan aparte
         .map(({ fc, item }) => {
-          const hasEntry = fc.unregisteredEntry != null;
-          const hasExit  = fc.unregisteredExit  != null;
-          let e = hasEntry ? fc.unregisteredEntry! : 0;
-          let x = hasExit  ? fc.unregisteredExit!  : 0;
-
-          const { entries, exits } = manualTotals(dayMovements, fc.productId);
-          const expected = roundQty(item.initialCount + entries - exits);
-
-          // Auto-cálculo: la diferencia que reste tras aplicar las NR manuales se
-          // atribuye al lado que el usuario NO ingresó — sobrante → entrada,
-          // faltante → salida — de modo que el conteo real quede explicado sin residual.
           // Ítem que no es de botella: el guarda de arriba exige que finalCount sea número.
-          const counted = fc.finalCount ?? 0;
-          const gap = roundQty(counted - (expected + e - x));
-          if (!hasEntry && gap > 0) e = roundQty(e + gap);
-          if (!hasExit  && gap < 0) x = roundQty(x - gap);
+          const finalCount = fc.finalCount ?? 0;
+          const plan = planNumericClose(
+            {
+              initial: item.initialCount, ...manualTotals(dayMovements, fc.productId), final: finalCount,
+              entry: fc.unregisteredEntry ?? null, exit: fc.unregisteredExit ?? null,
+            },
+            stockOf(item),
+          );
 
           const entryReason = (fc.entryReason ?? "").trim() || null;
           const entryTime   = (fc.entryTime ?? "").trim() || null;
@@ -422,7 +422,7 @@ export async function PATCH(
           const shotsCopeoEligible = shotsCopeoEligibleIds.has(fc.productId);
           const shotsCopeo = shotsCopeoEligible ? !!fc.shotsCopeo : false;
 
-          return { item, finalCount: counted, e, x, entryReason, entryTime, shotsCopeo, shotsCopeoEligible };
+          return { item, finalCount, e: plan.entry, x: plan.exit, residual: plan.residual, newStock: plan.newStock, entryReason, entryTime, shotsCopeo, shotsCopeoEligible };
         });
 
       // Las entradas no registradas exigen motivo y hora de ingreso (trazabilidad).
@@ -432,16 +432,7 @@ export async function PATCH(
 
       // Persistir conteos, generar/editar movimientos y ajustar stock por delta.
       for (const c of computed) {
-        const { item, finalCount, e, x, entryReason, entryTime, shotsCopeo, shotsCopeoEligible } = c;
-
-        // Stock base = stock actual SIN los movimientos de cierres previos de este ítem.
-        // Garantiza idempotencia al recerrar y que el stock final == conteo final.
-        // Sin los movimientos registrados después del día: esos quedan encima del conteo.
-        const laterNet = later.get(item.productId) ?? 0;
-        const baseStock = roundQty(
-          (stockByProduct.get(item.productId) ?? 0) - (autoSumByItem.get(item.id) ?? 0) - laterNet,
-        );
-        const residual = roundQty(finalCount - baseStock - e + x);
+        const { item, finalCount, e, x, residual, newStock, entryReason, entryTime, shotsCopeo, shotsCopeoEligible } = c;
 
         await tx.dailyInventoryItem.update({
           where: { id: item.id },
@@ -454,12 +445,10 @@ export async function PATCH(
             ...(shotsCopeoEligible ? { shotsCopeo } : {}),
           },
         });
-        // El stock queda en el conteo más lo registrado después del día. Es lo mismo que sumarle
-        // a la base e − x + residual, los movimientos que se guardan abajo.
         await tx.product.update({
           where: { id: item.productId },
           data: {
-            currentStock: roundQty(finalCount + laterNet),
+            currentStock: newStock,
             // Solo para Licores/Vinos (única subcategoría elegible).
             ...(shotsCopeoEligible ? { shotsCopeo } : {}),
           },
@@ -512,17 +501,7 @@ export async function PATCH(
         if (!item) continue;
         const level = isBottleLevel(fc.bottleLevel) ? fc.bottleLevel : null;
         const reserve = fc.reserveBottles ?? 0;
-        // Estado al final del día según el conteo: reserva + 1 si hay botella abierta.
-        const endOfDayStock = bottleStock(level, reserve);
-        // Lo registrado después del día (entradas y salidas de botellas enteras) se suma a
-        // la reserva contada; arriba ya se rechazó si no alcanza.
-        const laterNet = later.get(fc.productId) ?? 0;
-        const newStock = endOfDayStock + laterNet;
-
-        // Stock base = actual SIN el ajuste de un cierre previo de este ítem (idempotencia al
-        // recerrar) y sin lo registrado después del día, igual que en los numéricos.
-        const baseStock = (stockByProduct.get(fc.productId) ?? 0) - (autoSumByItem.get(item.id) ?? 0) - laterNet;
-        const qty = roundQty(endOfDayStock - baseStock);
+        const { quantity: qty, reserve: newReserve, newStock } = planBottleClose({ level, reserve }, stockOf(item));
         const existing = autoByKey.get(`${item.id}:daily_close_bottle`);
         const note = `Cierre inventario diario ${inventory.date}: nivel ${level ?? "sin botella"}, reserva ${reserve}`;
 
@@ -552,7 +531,7 @@ export async function PATCH(
         });
         await tx.product.update({
           where: { id: fc.productId },
-          data: { bottleLevel: level, reserveBottles: reserve + laterNet, currentStock: newStock },
+          data: { bottleLevel: level, reserveBottles: newReserve, currentStock: newStock },
         });
       }
 

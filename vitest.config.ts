@@ -7,7 +7,7 @@ export default defineConfig({
     environment: "node",
     // .claude/worktrees guarda copias del repo: sin esto Vitest las contaría dos veces.
     // e2e/ son pruebas de navegador de Playwright, no de Vitest.
-    exclude: [...configDefaults.exclude, ".claude/**", "e2e/**"],
+    exclude: [...configDefaults.exclude, ".claude/**", ".stryker-tmp/**", "e2e/**"],
     // Crea la base SQLite plantilla de las pruebas de integración (*.db.test.ts).
     globalSetup: ["./vitest.global-setup.ts"],
     // `pnpm test:coverage`: cobertura de la lógica de negocio y de las rutas de la API.

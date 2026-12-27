@@ -15,6 +15,8 @@ Sistema web de gestión de inventario para cualquier negocio que maneje insumos 
   standalone y con una SQLite efímera (`e2e/`). `E2E_CHANNEL=chrome` usa el Chrome instalado.
 - `pnpm test:coverage` — Lo mismo con cobertura. El CI falla si baja del umbral de
   `vitest.config.ts`; al subir la cobertura se sube el umbral, nunca se baja.
+- `pnpm test:mutation` — Stryker sobre stock, jornada, botellas, fechas y permisos (~2 min, fuera
+  del CI). Correrlo al tocar esos archivos. Con fast-check, `fc.assert` siempre lleva `await`.
 - `node scripts/perf/seed-perf.mjs` y `node scripts/perf/measure.mjs` — Base local de volumen
   (2 000 productos, 500 000 movimientos) y tiempos de las pantallas con el build de producción.
 - `node scripts/reconcile-stock.mjs` — Conciliación de stock, solo lectura (`--json` para comparar).
