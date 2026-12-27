@@ -5,7 +5,8 @@ import { Prisma } from "@/generated/prisma";
 import { Badge } from "@/components/ui/badge";
 import { canViewAudit } from "@/lib/permissions";
 import { purgeOldAudit } from "@/lib/audit";
-import { formatDate } from "@/lib/utils";
+import { formatDate, parsePage } from "@/lib/utils";
+import { businessRangeFilter, isBusinessDate } from "@/lib/dates";
 import { AuditFilters } from "./audit-filters";
 
 const ACTION_LABEL: Record<string, string> = {
@@ -76,7 +77,7 @@ export default async function AuditoriaPage({
   await purgeOldAudit().catch(() => 0);
 
   const sp = await searchParams;
-  const page = Math.max(1, parseInt(sp.page ?? "1"));
+  const page = parsePage(sp.page);
   const limit = 30;
 
   // Construir el filtro a partir de los parámetros de búsqueda.
@@ -84,12 +85,9 @@ export default async function AuditoriaPage({
   if (sp.action) where.action = sp.action;
   if (sp.result) where.result = sp.result;
   if (sp.user) where.userName = sp.user;
-  if (sp.from || sp.to) {
-    where.createdAt = {
-      ...(sp.from && { gte: new Date(sp.from) }),
-      ...(sp.to && { lte: new Date(`${sp.to}T23:59:59.999`) }),
-    };
-  }
+  // Fechas de jornada (6:00 a 5:59). Una fecha mal escrita en la dirección se ignora.
+  const validDate = (d?: string) => (d && isBusinessDate(d) ? d : undefined);
+  where.createdAt = businessRangeFilter(validDate(sp.from), validDate(sp.to));
   if (sp.q?.trim()) {
     const q = sp.q.trim();
     where.OR = [

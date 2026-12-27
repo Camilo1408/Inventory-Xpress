@@ -3,7 +3,7 @@
 // depende qué movimientos entran al «esperado» del inventario diario (RN-I02, RN-I03).
 
 import { describe, expect, it } from "vitest";
-import { businessDayRange, businessDayStart, toBusinessDate } from "../dates";
+import { businessDayRange, businessDayStart, toBusinessDate, businessRangeFilter, isBusinessDate } from "../dates";
 
 const BOGOTA = "America/Bogota";
 
@@ -82,5 +82,18 @@ describe("Hora de corte de la jornada (6:00 por defecto)", () => {
 
   it("es la hora de corte por defecto", () => {
     expect(businessDayStart("2026-07-15", BOGOTA).toISOString()).toBe("2026-07-15T11:00:00.000Z");
+  });
+});
+
+describe("isBusinessDate", () => {
+  it.each([["2026-07-15", true], ["2028-02-29", true], ["2026-02-29", false], ["2026-13-01", false], ["2026-7-1", false], ["hoy", false], ["", false]])(
+    "%s ⇒ %s", (value, expected) => expect(isBusinessDate(value)).toBe(expected));
+});
+
+describe("businessRangeFilter", () => {
+  it("sin extremos no filtra; con uno solo limita ese lado", () => {
+    expect(businessRangeFilter()).toBeUndefined();
+    expect(businessRangeFilter("2026-07-15", null)).toEqual({ gte: new Date("2026-07-15T11:00:00Z") });
+    expect(businessRangeFilter("", "2026-07-15")).toEqual({ lte: new Date("2026-07-16T10:59:59.999Z") });
   });
 });

@@ -422,6 +422,8 @@ Role     1─N User              (customRole; solo standalone)
    Un doble toque o un reintento de red no registra dos veces un movimiento: el formulario envía
    una clave por envío (`idempotencyKey`) y el id del movimiento se deriva de ella
    (`src/lib/idempotency.ts`). La respuesta repetida es 200 en vez de 201.
+   Los filtros por fecha (movimientos, auditoría, reportes) usan jornadas de 6:00 a 5:59 con
+   `businessRangeFilter` de `src/lib/dates.ts`; nunca `T23:59:59`.
 2. En **modo integrated** no hay tabla de usuarios: `userId`/`userName` en los movimientos
    son *strings* copiados del JWT (no claves foráneas).
 3. El `slug` de una categoría es **estable**: se genera una vez al crear y no cambia aunque

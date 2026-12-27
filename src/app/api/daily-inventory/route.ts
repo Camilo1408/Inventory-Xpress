@@ -8,14 +8,14 @@ import { roundQty } from "@/lib/quantity";
 import { writeTx } from "@/lib/write-tx";
 import { NextRequest, NextResponse } from "next/server";
 import { config } from "@/lib/config";
-import { businessToday, businessDayRange } from "@/lib/dates";
+import { businessToday, businessDayRange, isBusinessDate } from "@/lib/dates";
 import { laterManualNet, manualTotals, openingStocks } from "@/lib/daily-opening";
 import { z } from "zod";
 import { parseBody, parseValue, quantityField } from "@/lib/api-body";
 
 // Solo el sobre: los ítems se validan más abajo (después del permiso), como antes.
 const createDailySchema = z.object({
-  date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+  date: z.string().refine(isBusinessDate),
   categoryId: z.string(),
   items: z.array(z.unknown()).min(1),
 });

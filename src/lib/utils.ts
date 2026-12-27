@@ -30,3 +30,9 @@ export function getStockStatus(currentStock: number, minStock: number): "ok" | "
   if (minStock > 0 && currentStock <= minStock) return "low";
   return "ok";
 }
+
+/** Página pedida en la dirección. Lo que no sea un entero positivo es la 1; el techo evita desbordar `skip`. */
+export function parsePage(value: string | null | undefined): number {
+  const n = Math.floor(Number(value ?? "1"));
+  return n >= 1 ? Math.min(n, 1_000_000) : 1;
+}

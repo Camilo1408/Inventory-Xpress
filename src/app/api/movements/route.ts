@@ -3,11 +3,13 @@ import { auth } from "@/lib/auth";
 import { prisma } from "@/lib/db";
 import { canDoStockCount, canAdjustStock, canAccessInventory } from "@/lib/permissions";
 import { isBottleTrackedSlug } from "@/lib/bottle";
+import { businessRangeFilter, isBusinessDate } from "@/lib/dates";
 import { HttpError } from "@/lib/http-error";
 import { idempotencyKeyField, movementIdFor } from "@/lib/idempotency";
 import { handleHttpErrors } from "@/lib/route-errors";
 import { planBottleMovement, planNumericMovement } from "@/lib/stock";
 import { lockRow, writeTx } from "@/lib/write-tx";
+import { parsePage } from "@/lib/utils";
 import { z } from "zod";
 import { parseBody, quantityField } from "@/lib/api-body";
 
@@ -36,37 +38,28 @@ export async function GET(req: Request) {
   const type = searchParams.get("type");
   const dateFrom = searchParams.get("dateFrom");
   const dateTo = searchParams.get("dateTo");
-  // Saneo: "page" viene del query string; un valor no numérico o negativo
-  // produciría un `skip` inválido y rompería la consulta. El techo evita que
-  // un finito enorme (ej. 1e99) desborde el `skip` de Prisma.
-  const MAX_PAGE = 1_000_000;
-  const rawPage = Number(searchParams.get("page") ?? "1");
-  const page = Number.isFinite(rawPage) ? Math.min(MAX_PAGE, Math.max(1, Math.floor(rawPage))) : 1;
+  if ([dateFrom, dateTo].some((d) => d && !isBusinessDate(d))) {
+    return NextResponse.json({ error: "Las fechas deben tener la forma AAAA-MM-DD" }, { status: 400 });
+  }
+  const page = parsePage(searchParams.get("page"));
   const limit = 20;
 
-  const movements = await prisma.stockMovement.findMany({
-    where: {
-      ...(productId && { productId }),
-      ...(type && { type }),
-      ...((dateFrom || dateTo) ? {
-        createdAt: {
-          ...(dateFrom && { gte: new Date(dateFrom) }),
-          ...(dateTo && { lte: new Date(dateTo + "T23:59:59") }),
-        },
-      } : {}),
-    },
-    include: { product: { select: { name: true, unit: true } } },
-    orderBy: { createdAt: "desc" },
-    skip: (page - 1) * limit,
-    take: limit,
-  });
-
-  const total = await prisma.stockMovement.count({
-    where: {
-      ...(productId && { productId }),
-      ...(type && { type }),
-    },
-  });
+  // El total usa el mismo filtro que la lista, y las fechas son jornadas (6:00 a 5:59).
+  const where = {
+    ...(productId && { productId }),
+    ...(type && { type }),
+    createdAt: businessRangeFilter(dateFrom, dateTo),
+  };
+  const [movements, total] = await Promise.all([
+    prisma.stockMovement.findMany({
+      where,
+      include: { product: { select: { name: true, unit: true } } },
+      orderBy: { createdAt: "desc" },
+      skip: (page - 1) * limit,
+      take: limit,
+    }),
+    prisma.stockMovement.count({ where }),
+  ]);
 
   return NextResponse.json({ movements, total, page, limit });
 }
