@@ -156,7 +156,8 @@ permisos pasa por `targetError` / `grantError`, y deja su auditoría en la misma
 `${NOMINA_APP_URL}/api/inventory-permissions/session` si la sesión sigue vigente y por los
 permisos actuales, como mucho una vez por minuto por sesión. `{ valid: false }` cierra la
 sesión (usuario desactivado o con la clave o el rol cambiados en Nómina); si Nómina no
-responde, **falla abierta** con lo que trae el JWT y deja un aviso en el log. La consulta va
+responde, **falla abierta** con lo último que respondió sobre esa sesión (o el JWT), no vuelve a
+preguntar en 15 s y deja un aviso en el log. La consulta va
 cifrada con `NEXTAUTH_SECRET` y `SESSION_CHECK_SALT`, que debe ser idéntica en Nómina.
 
 ## Sistema de Diseño

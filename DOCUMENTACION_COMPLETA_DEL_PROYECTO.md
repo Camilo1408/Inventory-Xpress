@@ -886,6 +886,20 @@ Retención de **180 días** (6 meses); ver §21.
     admite y la prueba lo comprueba en los dos modos, con un usuario sin sesión y uno desactivado.
     Una ruta sin declarar hace fallar el CI. Las páginas usan `requirePageSession()`.
 
+### 20.1 Si Nómina no responde (modo integrated)
+
+El inventario sigue abierto: el restaurante no debe parar porque Nómina se caiga. Cada consulta
+espera como mucho 3 s y, tras un fallo, no se repite en 15 s. Vale lo último que Nómina respondió
+sobre esa sesión y, si esa instancia no sabe nada de ella, lo que traía su JWT.
+
+**Riesgo aceptado:** durante la caída puede seguir entrando alguien a quien se desactivó o se le
+quitó un permiso, si la instancia que lo atiende no alcanzó a saberlo. Hoy no hay un tope: la
+sesión dura 12 h, pero se renueva con el uso.
+
+**Límite propuesto, sin implementar:** guardar en la sesión la hora de la última verificación y
+pedir entrar de nuevo si pasan 4 h sin lograr una. Cubre una caída corriente sin parar un turno;
+con una más larga, el inventario también se detendría.
+
 ## 21. Auditabilidad y trazabilidad
 
 - Módulo `src/lib/audit.ts` + tabla `AuditLog` + panel `/auditoria`.
