@@ -3,8 +3,8 @@ name: Ramas puntero de cliente
 on:
   push:
     branches: [main, "client/**"]
+  # Sin filtro de rama: también corre en los PR encadenados (los que se basan en otro PR).
   pull_request:
-    branches: [main]
   workflow_dispatch:
 
 permissions:

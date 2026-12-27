@@ -5,8 +5,8 @@
 name: CI
 
 on:
+  # Sin filtro de rama: también corre en los PR encadenados (los que se basan en otro PR).
   pull_request:
-    branches: [main]
   push:
     branches: [main]
   workflow_dispatch:
