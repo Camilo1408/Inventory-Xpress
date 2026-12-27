@@ -182,6 +182,9 @@ cifrada con `NEXTAUTH_SECRET` y `SESSION_CHECK_SALT`, que debe ser idéntica en 
 | `NEXT_PUBLIC_NOMINA_APP_URL` | URL de Nomina Xpress (client-side, para links) |
 | `BLOB_READ_WRITE_TOKEN` | Token Vercel Blob (server-only) |
 
+El servidor las valida al arrancar (`src/lib/env.ts`). Una variable nueva se agrega a `ENV_KEYS`
+y a `.env.example`; `env.test.ts` lo exige.
+
 ## Reglas No Negociables
 
 1. **TypeScript strict sin `any`.** El contrato de integración depende de tipos correctos en el JWT payload.

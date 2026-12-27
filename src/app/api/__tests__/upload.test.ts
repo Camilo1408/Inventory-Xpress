@@ -5,7 +5,9 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 let session: ReturnType<typeof testUser> | null;
 vi.mock("@/lib/auth", () => ({ auth: vi.fn(async () => session) }));
-const put = vi.fn(async (path: string, _body: unknown, _opts: unknown) => ({ url: `https://blob.test/${path}` }));
+const put = vi.fn<(path: string, body: unknown, opts: unknown) => Promise<{ url: string }>>(
+  async (path) => ({ url: `https://blob.test/${path}` }),
+);
 vi.mock("@vercel/blob", () => ({ put: (...args: Parameters<typeof put>) => put(...args) }));
 
 import { MAX_IMAGE_BYTES } from "@/lib/image-upload";

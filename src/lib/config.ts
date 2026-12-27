@@ -3,7 +3,7 @@
 // no código. Los flags de features vienen OFF por defecto (propios de Cucina dei
 // Fiori hoy); un cliente los enciende con su env var correspondiente.
 
-const authMode = process.env.AUTH_MODE === "standalone" ? "standalone" : "integrated";
+const authMode = process.env.AUTH_MODE?.trim() === "standalone" ? "standalone" : "integrated";
 
 export const config = {
   authMode,

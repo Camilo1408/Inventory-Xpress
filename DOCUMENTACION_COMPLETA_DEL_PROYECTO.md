@@ -293,6 +293,10 @@ Plantilla en `.env.example`. Copiar a `.env` (o `.env.local`) y completar:
 | `NEXT_PUBLIC_FEATURE_DAILY_INV` | opcional | `true` activa el inventario diario (**OFF** por defecto). |
 | `NOMINA_PERMISSION_SYNC_URL` / `NOMINA_SYNC_SECRET` | opcional | Webhook a Nómina al crear categoría raíz (sync de permisos). |
 
+> El servidor las valida al arrancar (`src/lib/env.ts`, desde `src/instrumentation.ts`): se niega
+> a arrancar si falta algo imprescindible (base, secreto, `NOMINA_APP_URL` en integrated) y deja
+> un `[env] aviso` en el log por lo opcional. Nunca muestra los valores.
+
 > Las variables con prefijo `NEXT_PUBLIC_` se incrustan en el bundle del cliente;
 > cambiarlas requiere **rebuild** del proyecto.
 
