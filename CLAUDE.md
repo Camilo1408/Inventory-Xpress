@@ -146,8 +146,7 @@ cierra las sesiones de ese usuario.
 
 **Techo de delegación** (`src/lib/delegation.ts`): toda ruta que cree o cambie usuarios, roles o
 permisos pasa por `targetError` / `grantError`, y deja su auditoría en la misma transacción con
-`auditInTx`. Dentro de una transacción la **primera operación debe ser una escritura** (toma el
-turno); si se lee antes, dos peticiones simultáneas ven el mismo valor.
+`auditInTx`.
 
 **Verificación de sesión contra Nómina (modo integrated, I-H1b).** El callback `jwt()` de
 `auth.config.ts` llama `applyNominaSession()` (`src/lib/session-check.ts`): pregunta a
@@ -195,6 +194,10 @@ y a `.env.example`; `env.test.ts` lo exige.
 
 1. **TypeScript strict sin `any`.** El contrato de integración depende de tipos correctos en el JWT payload.
 2. **`currentStock` solo se modifica dentro de una transacción Prisma** que también crea el `StockMovement`. Nunca actualizar el stock sin registro del movimiento.
+   **Leer, validar y escribir van juntos en `writeTx` (`src/lib/write-tx.ts`) y lo primero es
+   `lockRow`** (toma el turno); si se lee antes, dos peticiones simultáneas ven el mismo stock.
+   Para responder un error desde dentro se lanza `HttpError`, que revierte todo. Qué le hace al
+   stock cada movimiento manual está en `src/lib/stock.ts`. Lo cuida `concurrency.db.test.ts`.
    Lo vigilan `movements.db.test.ts` y `daily-inventory.db.test.ts` (reglas RN-I01 a RN-I08): toda ruta
    nueva que mueva stock agrega ahí su caso, con la comprobación `expectLedger` (stock = partida + Σ movimientos).
 3. **No crear tabla de usuarios en modo integrated.** `userId` y `userName` en movimientos son strings copiados del JWT, no foreign keys.

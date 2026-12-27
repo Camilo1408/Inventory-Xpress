@@ -1,10 +1,13 @@
 import { NextResponse } from "next/server";
 import { auth } from "@/lib/auth";
-import { prisma } from "@/lib/db";
+import type { Prisma } from "@/generated/prisma/client";
 import { canEditMovements } from "@/lib/permissions";
-import { isBottleTrackedSlug, bottleStock } from "@/lib/bottle";
+import { isBottleTrackedSlug } from "@/lib/bottle";
 import { toBusinessDate } from "@/lib/dates";
-import { audit } from "@/lib/audit";
+import { auditInTx } from "@/lib/audit";
+import { HttpError } from "@/lib/http-error";
+import { handleHttpErrors } from "@/lib/route-errors";
+import { lockRow, writeTx, type Tx } from "@/lib/write-tx";
 import { z } from "zod";
 import { parseBody } from "@/lib/api-body";
 
@@ -43,9 +46,10 @@ interface LoadedMovement {
   isBottle: boolean;
 }
 
-/** Carga y valida el movimiento; devuelve un Response de error si no procede. */
-async function loadEditableMovement(id: string): Promise<LoadedMovement | NextResponse> {
-  const movement = await prisma.stockMovement.findUnique({
+/** Toma el turno, carga el movimiento y comprueba que se pueda corregir. */
+async function loadEditableMovement(tx: Tx, id: string): Promise<LoadedMovement> {
+  await lockRow(tx, "StockMovement", id);
+  const movement = await tx.stockMovement.findUnique({
     where: { id },
     select: {
       id: true, productId: true, type: true, quantity: true, notes: true,
@@ -59,12 +63,12 @@ async function loadEditableMovement(id: string): Promise<LoadedMovement | NextRe
       },
     },
   });
-  if (!movement) return NextResponse.json({ error: "Movimiento no encontrado" }, { status: 404 });
+  if (!movement) throw new HttpError(404, "Movimiento no encontrado");
 
   if (movement.source !== null || !MANUAL_TYPES.includes(movement.type)) {
-    return NextResponse.json(
-      { error: "Solo se pueden corregir movimientos manuales. Los generados por el inventario diario o el ajuste de nivel se corrigen desde su propio flujo." },
-      { status: 400 }
+    throw new HttpError(
+      400,
+      "Solo se pueden corregir movimientos manuales. Los generados por el inventario diario o el ajuste de nivel se corrigen desde su propio flujo.",
     );
   }
 
@@ -72,24 +76,21 @@ async function loadEditableMovement(id: string): Promise<LoadedMovement | NextRe
   // ADJUSTMENT manual sobre producto de botella no existe en el flujo actual;
   // si apareciera uno legado, corregirlo tocaría nivel/reserva sin criterio claro.
   if (isBottle && movement.type === "ADJUSTMENT") {
-    return NextResponse.json(
-      { error: "Los ajustes de licores de cócteles se corrigen con 'Ajuste Nivel'." },
-      { status: 400 }
-    );
+    throw new HttpError(400, "Los ajustes de licores de cócteles se corrigen con 'Ajuste Nivel'.");
   }
 
   // Jornada cerrada del día del movimiento → bloqueado (reabrir primero).
   const cat = movement.product.category;
   const rootCategoryId = cat ? (cat.parentId ?? cat.id) : null;
   if (rootCategoryId) {
-    const jornada = await prisma.dailyInventory.findUnique({
+    const jornada = await tx.dailyInventory.findUnique({
       where: { date_categoryId: { date: toBusinessDate(movement.createdAt), categoryId: rootCategoryId } },
       select: { status: true },
     });
     if (jornada?.status === "closed") {
-      return NextResponse.json(
-        { error: "La jornada de ese día está cerrada. Reábrela desde Inventario Diario para poder corregir el movimiento." },
-        { status: 409 }
+      throw new HttpError(
+        409,
+        "La jornada de ese día está cerrada. Reábrela desde Inventario Diario para poder corregir el movimiento.",
       );
     }
   }
@@ -109,26 +110,23 @@ async function loadEditableMovement(id: string): Promise<LoadedMovement | NextRe
 }
 
 /** Aplica un delta de cantidad al producto validando que nada quede negativo.
- *  Devuelve los datos del update o un mensaje de error. */
-function productUpdateForDelta(
-  loaded: LoadedMovement,
-  delta: number
-): { data: Record<string, unknown> } | { error: string } {
+ *  Devuelve los datos del update. */
+function productUpdateForDelta(loaded: LoadedMovement, delta: number): Prisma.ProductUpdateInput {
   const { product, isBottle } = loaded;
   if (isBottle) {
     // ENTRY/EXIT de botella mueven solo la RESERVA; el nivel de la botella
     // abierta nunca se toca desde una corrección (para eso está Ajuste Nivel).
     const newReserve = (product.reserveBottles ?? 0) + delta;
     if (newReserve < 0) {
-      return { error: `La corrección dejaría la reserva en ${newReserve}. Ajusta primero el estado de la botella.` };
+      throw new HttpError(400, `La corrección dejaría la reserva en ${newReserve}. Ajusta primero el estado de la botella.`);
     }
-    return { data: { reserveBottles: newReserve, currentStock: bottleStock(product.bottleLevel, newReserve) } };
+    return { reserveBottles: newReserve, currentStock: { increment: delta } };
   }
   const newStock = product.currentStock + delta;
   if (newStock < 0) {
-    return { error: `La corrección dejaría el stock en ${newStock}. Verifica la cantidad.` };
+    throw new HttpError(400, `La corrección dejaría el stock en ${newStock}. Verifica la cantidad.`);
   }
-  return { data: { currentStock: { increment: delta } } };
+  return { currentStock: { increment: delta } };
 }
 
 /** PATCH /api/movements/[id] — body { quantity?, notes? } */
@@ -156,46 +154,39 @@ export async function PATCH(req: Request, { params }: { params: Promise<{ id: st
     return NextResponse.json({ error: "Notas inválidas" }, { status: 400 });
   }
 
-  const loaded = await loadEditableMovement(id);
-  if (loaded instanceof NextResponse) return loaded;
-  const { movement, product, isBottle } = loaded;
+  return handleHttpErrors(async () => {
+    const updated = await writeTx(async (tx) => {
+      const loaded = await loadEditableMovement(tx, id);
+      const { movement, product, isBottle } = loaded;
 
-  // Normalizar el signo por tipo, como en la creación: ENTRY positivo, EXIT
-  // negativo, ADJUSTMENT con el signo que traiga. Botellas: enteros.
-  let newQuantity = movement.quantity;
-  if (hasQuantity) {
-    const q = body.quantity as number;
-    const magnitude = isBottle ? Math.ceil(Math.abs(q)) : Math.abs(q);
-    newQuantity =
-      movement.type === "ENTRY" ? magnitude :
-      movement.type === "EXIT"  ? -magnitude :
-      q;
-  }
-  const newNotes = hasNotes
-    ? ((body.notes as string | null)?.trim() || null)
-    : movement.notes;
+      // Normalizar el signo por tipo, como en la creación: ENTRY positivo, EXIT
+      // negativo, ADJUSTMENT con el signo que traiga. Botellas: enteros.
+      let newQuantity = movement.quantity;
+      if (body.quantity !== undefined) {
+        const magnitude = isBottle ? Math.ceil(Math.abs(body.quantity)) : Math.abs(body.quantity);
+        newQuantity =
+          movement.type === "ENTRY" ? magnitude :
+          movement.type === "EXIT"  ? -magnitude :
+          body.quantity;
+      }
+      const newNotes = body.notes === undefined ? movement.notes : body.notes?.trim() || null;
 
-  const delta = newQuantity - movement.quantity;
-  const upd = productUpdateForDelta(loaded, delta);
-  if ("error" in upd) return NextResponse.json({ error: upd.error }, { status: 400 });
-
-  const [updatedMovement] = await prisma.$transaction([
-    prisma.stockMovement.update({
-      where: { id: movement.id },
-      data: { quantity: newQuantity, notes: newNotes },
-    }),
-    ...(delta !== 0
-      ? [prisma.product.update({ where: { id: product.id }, data: upd.data })]
-      : []),
-  ]);
-
-  await audit({
-    action: "movement.edit", entityType: "StockMovement", entityId: movement.id,
-    userId: session.user.id, userName: session.user.name ?? session.user.username,
-    summary: `Corrección de movimiento ${movement.type} de ${product.name}: cantidad ${movement.quantity} → ${newQuantity}`,
+      const delta = newQuantity - movement.quantity;
+      if (delta !== 0) {
+        await tx.product.update({ where: { id: product.id }, data: productUpdateForDelta(loaded, delta) });
+      }
+      await auditInTx(tx, {
+        action: "movement.edit", entityType: "StockMovement", entityId: movement.id,
+        userId: session.user.id, userName: session.user.name ?? session.user.username,
+        summary: `Corrección de movimiento ${movement.type} de ${product.name}: cantidad ${movement.quantity} → ${newQuantity}`,
+      });
+      return tx.stockMovement.update({
+        where: { id: movement.id },
+        data: { quantity: newQuantity, notes: newNotes },
+      });
+    });
+    return NextResponse.json({ movement: updated });
   });
-
-  return NextResponse.json({ movement: updatedMovement });
 }
 
 /** DELETE /api/movements/[id] — revierte el efecto en stock y elimina el registro. */
@@ -207,26 +198,22 @@ export async function DELETE(_req: Request, { params }: { params: Promise<{ id: 
   }
 
   const { id } = await params;
-  const loaded = await loadEditableMovement(id);
-  if (loaded instanceof NextResponse) return loaded;
-  const { movement, product } = loaded;
+  return handleHttpErrors(async () => {
+    await writeTx(async (tx) => {
+      const loaded = await loadEditableMovement(tx, id);
+      const { movement, product } = loaded;
 
-  const delta = -movement.quantity; // revertir el efecto original
-  const upd = productUpdateForDelta(loaded, delta);
-  if ("error" in upd) return NextResponse.json({ error: upd.error }, { status: 400 });
-
-  await prisma.$transaction([
-    prisma.stockMovement.delete({ where: { id: movement.id } }),
-    ...(delta !== 0
-      ? [prisma.product.update({ where: { id: product.id }, data: upd.data })]
-      : []),
-  ]);
-
-  await audit({
-    action: "movement.delete", entityType: "StockMovement", entityId: movement.id,
-    userId: session.user.id, userName: session.user.name ?? session.user.username,
-    summary: `Eliminación de movimiento ${movement.type} de ${product.name} (cantidad ${movement.quantity})`,
+      const delta = -movement.quantity; // revertir el efecto original
+      if (delta !== 0) {
+        await tx.product.update({ where: { id: product.id }, data: productUpdateForDelta(loaded, delta) });
+      }
+      await tx.stockMovement.delete({ where: { id: movement.id } });
+      await auditInTx(tx, {
+        action: "movement.delete", entityType: "StockMovement", entityId: movement.id,
+        userId: session.user.id, userName: session.user.name ?? session.user.username,
+        summary: `Eliminación de movimiento ${movement.type} de ${product.name} (cantidad ${movement.quantity})`,
+      });
+    });
+    return NextResponse.json({ ok: true });
   });
-
-  return NextResponse.json({ ok: true });
 }

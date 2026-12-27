@@ -2,7 +2,9 @@ import { auth } from "@/lib/auth";
 import { prisma } from "@/lib/db";
 import { canViewDailyCategory, canOpenDailyCategory } from "@/lib/permissions";
 import { isBottleTrackedSlug, isBottleLevel, isShotsCopeoTrackedSlug } from "@/lib/bottle";
-import { audit } from "@/lib/audit";
+import { audit, auditInTx } from "@/lib/audit";
+import { isPrismaError } from "@/lib/http-error";
+import { writeTx } from "@/lib/write-tx";
 import { NextRequest, NextResponse } from "next/server";
 import { config } from "@/lib/config";
 import { businessToday, businessDayRange } from "@/lib/dates";
@@ -179,83 +181,93 @@ export async function POST(req: NextRequest) {
   const userName = session.user.name ?? session.user.username;
   const noteByProduct = new Map(items.map((i) => [i.productId, i.note?.trim() ?? ""]));
 
-  const inventory = await prisma.dailyInventory.create({
-    data: {
-      date,
-      categoryId,
-      userId,
-      userName,
-      items: {
-        create: items.map((i) => {
-          const slug = loaded.slugByProduct.get(i.productId);
-          const isBottle = isBottleTrackedSlug(slug);
-          return {
-            productId: i.productId,
-            // El guarda de arriba exige número en los ítems que no son de botella.
-            initialCount: isBottle ? 0 : (i.initialCount ?? 0),
-            bottleLevel: isBottle && isBottleLevel(i.bottleLevel) ? i.bottleLevel : null,
-            reserveBottles: isBottle ? (i.reserveBottles ?? 0) : null,
-            shotsCopeo: isShotsCopeoTrackedSlug(slug) ? !!i.shotsCopeo : false,
-          };
-        }),
-      },
-    },
-    include: {
-      items: {
-        include: { product: { select: { id: true, name: true, unit: true, currentStock: true } } },
-      },
-    },
-  });
-
-  // Reconciliación de apertura: si el conteo inicial difiere del stock con el que
-  // arrancó el día, se ajusta el stock al valor contado dejando constancia en el
-  // historial global. Se compara contra el stock de INICIO del día (no el actual):
-  // los movimientos ya registrados hoy entran al esperado por su cuenta.
-  await prisma.$transaction(async (tx) => {
-    const opening = await openingStocks(inventory.items.map((i) => i.productId), date, tx);
-    for (const item of inventory.items) {
-      if (isBottleTrackedSlug(loaded.slugByProduct.get(item.productId))) continue; // ítems de botella no tocan stock
-      const delta = item.initialCount - (opening.get(item.productId) ?? item.product.currentStock);
-      if (delta === 0) continue;
-
-      const userNote = noteByProduct.get(item.productId);
-      const note =
-        `Corrección de conteo inicial respecto al inventario anterior — inventario diario ${date}` +
-        (userNote ? `. ${userNote}` : "");
-
-      await tx.stockMovement.create({
+  let created;
+  try {
+    // La jornada y sus ajustes de stock van juntos: o queda abierta y conciliada, o no queda.
+    created = await writeTx(async (tx) => {
+      // Lo primero es escribir (toma el turno); una segunda apertura choca con el único.
+      const inventory = await tx.dailyInventory.create({
         data: {
-          productId: item.productId,
-          type: "ADJUSTMENT",
-          quantity: delta,
-          notes: note,
+          date,
+          categoryId,
           userId,
           userName,
-          dailyInventoryItemId: item.id,
-          source: "daily_open_adjust",
+          items: {
+            create: items.map((i) => {
+              const slug = loaded.slugByProduct.get(i.productId);
+              const isBottle = isBottleTrackedSlug(slug);
+              return {
+                productId: i.productId,
+                // El guarda de arriba exige número en los ítems que no son de botella.
+                initialCount: isBottle ? 0 : (i.initialCount ?? 0),
+                bottleLevel: isBottle && isBottleLevel(i.bottleLevel) ? i.bottleLevel : null,
+                reserveBottles: isBottle ? (i.reserveBottles ?? 0) : null,
+                shotsCopeo: isShotsCopeoTrackedSlug(slug) ? !!i.shotsCopeo : false,
+              };
+            }),
+          },
+        },
+        include: {
+          items: {
+            include: { product: { select: { id: true, name: true, unit: true, currentStock: true } } },
+          },
         },
       });
-      await tx.product.update({
-        where: { id: item.productId },
-        data: { currentStock: { increment: delta } },
+
+      // Reconciliación de apertura: si el conteo inicial difiere del stock con el que
+      // arrancó el día, se ajusta el stock al valor contado dejando constancia en el
+      // historial global. Se compara contra el stock de INICIO del día (no el actual):
+      // los movimientos ya registrados hoy entran al esperado por su cuenta.
+      const opening = await openingStocks(inventory.items.map((i) => i.productId), date, tx);
+      for (const item of inventory.items) {
+        if (isBottleTrackedSlug(loaded.slugByProduct.get(item.productId))) continue; // ítems de botella no tocan stock
+        const delta = item.initialCount - (opening.get(item.productId) ?? item.product.currentStock);
+        if (delta === 0) continue;
+
+        const userNote = noteByProduct.get(item.productId);
+        const note =
+          `Corrección de conteo inicial respecto al inventario anterior — inventario diario ${date}` +
+          (userNote ? `. ${userNote}` : "");
+
+        await tx.stockMovement.create({
+          data: {
+            productId: item.productId,
+            type: "ADJUSTMENT",
+            quantity: delta,
+            notes: note,
+            userId,
+            userName,
+            dailyInventoryItemId: item.id,
+            source: "daily_open_adjust",
+          },
+        });
+        await tx.product.update({
+          where: { id: item.productId },
+          data: { currentStock: { increment: delta } },
+        });
+      }
+
+      await auditInTx(tx, {
+        action: "daily.open", entityType: "DailyInventory", entityId: inventory.id,
+        categoryId, categoryName: loaded.category.name, userId, userName,
+        summary: `Apertura de inventario diario de ${loaded.category.name} (${date}) con ${items.length} productos`,
       });
+
+      return tx.dailyInventory.findUniqueOrThrow({
+        where: { id: inventory.id },
+        include: {
+          items: {
+            include: { product: { select: { id: true, name: true, unit: true, currentStock: true } } },
+          },
+        },
+      });
+    });
+  } catch (err) {
+    if (isPrismaError(err, "P2002")) {
+      return NextResponse.json({ error: "Ya existe un inventario para esta fecha y categoría" }, { status: 409 });
     }
-  });
-
-  await audit({
-    action: "daily.open", entityType: "DailyInventory", entityId: inventory.id,
-    categoryId, categoryName: loaded.category.name, userId, userName,
-    summary: `Apertura de inventario diario de ${loaded.category.name} (${date}) con ${items.length} productos`,
-  });
-
-  const created = await prisma.dailyInventory.findUniqueOrThrow({
-    where: { id: inventory.id },
-    include: {
-      items: {
-        include: { product: { select: { id: true, name: true, unit: true, currentStock: true } } },
-      },
-    },
-  });
+    throw err;
+  }
 
   return NextResponse.json({ inventory: created }, { status: 201 });
 }

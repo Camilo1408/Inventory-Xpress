@@ -1,13 +1,12 @@
 import { NextResponse } from "next/server";
 import { auth } from "@/lib/auth";
-import { prisma } from "@/lib/db";
 import { canManageUsers } from "@/lib/permissions";
 import { parsePermissionsJson, sanitizePermissionKeys } from "@/lib/roles";
 import { auditInTx } from "@/lib/audit";
 import { config } from "@/lib/config";
 import { SELF_CHANGE_ERROR, grantError, grantKeysError } from "@/lib/delegation";
 import { HttpError } from "@/lib/http-error";
-import type { Prisma } from "@/generated/prisma/client";
+import { lockRow, writeTx, type Tx } from "@/lib/write-tx";
 import { z } from "zod";
 import { parseBody } from "@/lib/api-body";
 
@@ -35,7 +34,7 @@ export async function PATCH(req: Request, { params }: { params: Promise<{ id: st
   const body = parsed.data;
 
   try {
-    const role = await prisma.$transaction(async (tx) => {
+    const role = await writeTx(async (tx) => {
       const before = await lockRole(tx, id);
       const beforeKeys = parsePermissionsJson(before.permissions);
       const keys = body.permissions === undefined ? beforeKeys : sanitizePermissionKeys(body.permissions);
@@ -75,8 +74,8 @@ export async function PATCH(req: Request, { params }: { params: Promise<{ id: st
 }
 
 /** Toma el turno de escritura y lee el rol con sus usuarios. */
-async function lockRole(tx: Prisma.TransactionClient, id: string) {
-  await tx.$executeRaw`UPDATE "Role" SET "id" = "id" WHERE "id" = ${id}`;
+async function lockRole(tx: Tx, id: string) {
+  await lockRow(tx, "Role", id);
   const role = await tx.role.findUnique({
     where: { id },
     include: { users: { select: { id: true, role: true, permsGrant: true, permsRevoke: true } } },
@@ -94,7 +93,7 @@ export async function DELETE(_req: Request, { params }: { params: Promise<{ id: 
 
   const { id } = await params;
   try {
-    await prisma.$transaction(async (tx) => {
+    await writeTx(async (tx) => {
       const role = await lockRole(tx, id);
       const denied = grantKeysError(session.user, parsePermissionsJson(role.permissions));
       if (denied) throw new HttpError(403, denied);

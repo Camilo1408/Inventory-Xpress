@@ -412,6 +412,10 @@ Role     1─N User              (customRole; solo standalone)
 
 1. **`currentStock` solo cambia dentro de una transacción** que también crea el
    `StockMovement`. Nunca se toca el stock sin registro del movimiento.
+   Leer, validar y escribir ocurre en la misma transacción, que empieza tomando el turno de
+   escritura (`src/lib/write-tx.ts`): dos salidas simultáneas no dejan el stock en negativo y
+   una jornada no se cierra, reabre o descarta dos veces. La auditoría de estas operaciones va
+   en la misma transacción. Si la base está ocupada se reintenta hasta 4 veces.
 2. En **modo integrated** no hay tabla de usuarios: `userId`/`userName` en los movimientos
    son *strings* copiados del JWT (no claves foráneas).
 3. El `slug` de una categoría es **estable**: se genera una vez al crear y no cambia aunque
@@ -776,8 +780,9 @@ Retención de **180 días** (6 meses); ver §21.
   sesión), `403` (sin permiso o feature desactivada), `404` (no encontrado), `409`
   (conflicto de estado — p. ej. corregir un movimiento con la jornada cerrada), `201` (creado).
 - El cliente muestra los errores con *toasts* (`sonner`), leyendo el campo `error`.
-- **La auditoría nunca rompe la operación** (salvo en usuarios y roles, que la escriben en la
-  misma transacción con `auditInTx`: sin rastro no hay cambio): si falla el registro, hace `console.error` y la
+- **La auditoría nunca rompe la operación** (salvo en usuarios, roles, jornadas y
+  corrección de movimientos, que la escriben en la misma transacción con `auditInTx`: sin rastro
+  no hay cambio): si falla el registro, hace `console.error` y la
   operación principal continúa (`audit.ts`).
 - El **webhook de sincronización con Nómina** es *best-effort*: si Nómina no responde, no
   falla la creación de la categoría.

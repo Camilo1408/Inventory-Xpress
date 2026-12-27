@@ -1,6 +1,5 @@
 import { NextResponse } from "next/server";
 import { auth } from "@/lib/auth";
-import { prisma } from "@/lib/db";
 import { canManageUsers } from "@/lib/permissions";
 import { isBaseRole, sanitizePermissionKeys } from "@/lib/roles";
 import { hashPassword, passwordField, passwordProblem } from "@/lib/password";
@@ -9,7 +8,7 @@ import { auditInTx } from "@/lib/audit";
 import { config } from "@/lib/config";
 import { SELF_CHANGE_ERROR, changesAccess, grantError, targetError } from "@/lib/delegation";
 import { HttpError } from "@/lib/http-error";
-import type { Prisma } from "@/generated/prisma/client";
+import { lockRow, writeTx, type Tx } from "@/lib/write-tx";
 import { z } from "zod";
 import { parseBody } from "@/lib/api-body";
 
@@ -46,7 +45,7 @@ export async function PATCH(req: Request, { params }: { params: Promise<{ id: st
   const passwordHash = body.password ? await hashPassword(body.password) : null;
 
   try {
-    const user = await prisma.$transaction(async (tx) => {
+    const user = await writeTx(async (tx) => {
       const before = await lockUser(tx, id);
       const denied = targetError(session.user, before);
       if (denied) throw new HttpError(403, denied);
@@ -110,15 +109,15 @@ export async function PATCH(req: Request, { params }: { params: Promise<{ id: st
 }
 
 /** Toma el turno de escritura (serializa los cambios simultáneos) y lee al usuario. */
-async function lockUser(tx: Prisma.TransactionClient, id: string) {
-  await tx.$executeRaw`UPDATE "User" SET "id" = "id" WHERE "id" = ${id}`;
+async function lockUser(tx: Tx, id: string) {
+  await lockRow(tx, "User", id);
   const user = await tx.user.findUnique({ where: { id }, include: { customRole: true } });
   if (!user) throw new HttpError(404, "Usuario no encontrado");
   return user;
 }
 
 /** Revierte el cambio si dejó al sistema sin ningún SUPERADMIN activo. */
-async function requireActiveSuperadmin(tx: Prisma.TransactionClient, before: { role: string; active: boolean }) {
+async function requireActiveSuperadmin(tx: Tx, before: { role: string; active: boolean }) {
   if (before.role !== "SUPERADMIN" || !before.active) return;
   if ((await tx.user.count({ where: { role: "SUPERADMIN", active: true } })) === 0) {
     throw new HttpError(409, "No puedes quitar/desactivar el último SUPERADMIN activo.");
@@ -136,7 +135,7 @@ export async function DELETE(_req: Request, { params }: { params: Promise<{ id: 
 
   const { id } = await params;
   try {
-    await prisma.$transaction(async (tx) => {
+    await writeTx(async (tx) => {
       const before = await lockUser(tx, id);
       const denied = targetError(session.user, before);
       if (denied) throw new HttpError(403, denied);
