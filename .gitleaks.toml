@@ -28,4 +28,6 @@ description = "Secretos de relleno del CI, las pruebas y la plantilla"
 regexes = [
   '''(ci|e2e|perf)-only-not-a-real-secret''',
   '''cambia-esto-por-un-secreto''',
+  # Clave de envío (no es un secreto) de idempotency.db.test.ts.
+  '''^0123456789abcdef0123456789abcdef$''',
 ]
