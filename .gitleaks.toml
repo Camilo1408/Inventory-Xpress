@@ -1,0 +1,31 @@
+# Búsqueda de secretos en el CI (job "Secretos (gitleaks)" de ci.yml).
+title = "Inventory Xpress"
+
+[extend]
+useDefault = true
+
+# Las claves que hubo en este repositorio estaban en prosa, dentro de un documento, con la
+# forma "Usuario / Clave123". Las reglas por defecto no ven eso.
+[[rules]]
+id = "usuario-y-clave-en-documento"
+description = "Usuario y contraseña escritos en un documento"
+regex = '''\b[A-Za-z][A-Za-z0-9._-]{2,} / ([A-Za-z]{3,}[0-9]{2,}[!-~]*)'''
+secretGroup = 1
+path = '''\.(md|txt)$'''
+
+[[rules.allowlists]]
+description = "Usuarios demo públicos (standalone)"
+regexTarget = "secret"
+regexes = ['''^(superadmin|admin|empleado)123$''']
+
+# Cambiadas el 2026-11-05 en Nómina (I-H3). Siguen en el historial; ver docs/SECRETOS.md.
+[[rules.allowlists]]
+description = "Claves ya cambiadas"
+commits = ["779632698b1d145a6c3c30db07ae7ba30766ab33"]
+
+[[allowlists]]
+description = "Secretos de relleno del CI, las pruebas y la plantilla"
+regexes = [
+  '''(ci|e2e|perf)-only-not-a-real-secret''',
+  '''cambia-esto-por-un-secreto''',
+]

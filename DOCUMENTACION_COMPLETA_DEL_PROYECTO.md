@@ -796,7 +796,8 @@ Retención de **180 días** (6 meses); ver §21.
 4. **Aislamiento por cliente:** base de datos, proyecto y secretos independientes; no hay
    datos compartidos entre clientes.
 5. **Secretos fuera del código:** tokens de Turso y passphrase de backups en secrets
-   (GitHub/Vercel), nunca en el repositorio. `clients/registry.json` no contiene secretos.
+   (GitHub/Vercel), nunca en el repositorio, que es público: gitleaks lo revisa en cada PR
+   (`docs/SECRETOS.md`). `clients/registry.json` no contiene secretos.
 6. **Feature flags apagados cierran también la API** (no solo la UI): con `dailyInventory`
    OFF, `/api/daily-inventory*` responde 403.
 7. Los cambios de permisos en integrated requieren **re-login** (el JWT se firma al iniciar

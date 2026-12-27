@@ -26,6 +26,8 @@ Sistema web de gestión de inventario para cualquier negocio que maneje insumos 
   la rama `main` de Nómina Xpress y corre sus pruebas de `e2e-integracion/` (entrada desde Nómina,
   permisos por rol y revocación de sesión). Si falla sin que Nómina haya cambiado, el contrato
   lo rompió el cambio de este repositorio.
+  El job **Secretos (gitleaks)** revisa todo el historial de la rama (`.gitleaks.toml`,
+  `docs/SECRETOS.md`).
 - Dependencias transitivas vulnerables: se fijan en `overrides` de `pnpm-workspace.yaml`, nunca
   en `package.json` (Dependabot pierde esas reglas y sus PR fallan).
 - `npx prisma generate` — Regenerar cliente Prisma tras cambios de schema
