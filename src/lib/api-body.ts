@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
+import { roundQty } from "@/lib/quantity";
 
 // Mensajes de Zod en español (los que no tienen un mensaje propio en el schema).
 z.config(z.locales.es());
@@ -17,6 +18,9 @@ z.config(z.locales.es());
  * Los schemas solo fijan los TIPOS: las reglas de negocio (requeridos, rangos, permisos)
  * siguen en cada ruta, con sus mensajes y en su mismo orden.
  */
+
+/** Cantidad de un cuerpo: número finito, ya redondeado a la precisión única (quantity.ts). */
+export const quantityField = (error?: string) => z.number(error ? { error } : undefined).transform(roundQty);
 
 export type Parsed<T> = { ok: true; data: T } | { ok: false; response: NextResponse };
 

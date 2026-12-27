@@ -8,13 +8,13 @@ import { handleHttpErrors } from "@/lib/route-errors";
 import { planBottleMovement, planNumericMovement } from "@/lib/stock";
 import { lockRow, writeTx } from "@/lib/write-tx";
 import { z } from "zod";
-import { parseBody } from "@/lib/api-body";
+import { parseBody, quantityField } from "@/lib/api-body";
 
 // z.number() rechaza NaN e Infinity (p. ej. 1e400): antes lo cuidaba un guarda manual.
 const createMovementSchema = z.object({
   productId: z.string().nullish(),
   type: z.string().nullish(),
-  quantity: z.number({ error: "Cantidad inválida" }).optional(),
+  quantity: quantityField("Cantidad inválida").optional(),
   notes: z.string().nullish(),
   // Solo para BOTTLE_ADJUST (licores de cócteles)
   bottleLevel: z.string().nullish(),

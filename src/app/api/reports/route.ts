@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { auth } from "@/lib/auth";
+import { roundQty } from "@/lib/quantity";
 import { prisma } from "@/lib/db";
 import { canViewReports } from "@/lib/permissions";
 import { businessToday, businessDayStart } from "@/lib/dates";
@@ -92,7 +93,7 @@ export async function GET(req: Request) {
   // (ya que currentStock = stock_inicial + netDelta_del_período)
   const rows = products.map((p) => {
     const agg = byProduct.get(p.id) ?? { entries: 0, exits: 0, netDelta: 0 };
-    const stockInitial = p.currentStock - agg.netDelta;
+    const stockInitial = roundQty(p.currentStock - agg.netDelta);
 
     let category = "";
     let subcategory = "";
@@ -112,8 +113,8 @@ export async function GET(req: Request) {
       category,
       subcategory,
       stockInitial,
-      entries: agg.entries,
-      exits: agg.exits,
+      entries: roundQty(agg.entries),
+      exits: roundQty(agg.exits),
       currentStock: p.currentStock,
       active: p.active,
     };

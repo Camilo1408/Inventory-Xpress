@@ -3,6 +3,7 @@ import { auth } from "@/lib/auth";
 import { prisma } from "@/lib/db";
 import { canEditProducts, canDeleteProducts, canHardDeleteProducts, canAccessInventory } from "@/lib/permissions";
 import { isBottleLevel } from "@/lib/bottle";
+import { roundQty } from "@/lib/quantity";
 import { z } from "zod";
 import { parseBody } from "@/lib/api-body";
 
@@ -10,7 +11,7 @@ const updateProductSchema = z.object({
   name: z.string().optional(),
   categoryId: z.string().optional(),
   unit: z.string().optional(),
-  minStock: z.number().min(0, "El stock mínimo no puede ser negativo").optional(),
+  minStock: z.number().min(0, "El stock mínimo no puede ser negativo").transform(roundQty).optional(),
   imageUrl: z.string().nullish(),
   active: z.boolean().optional(),
   alertBottleLevel: z.string().nullish(),

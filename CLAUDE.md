@@ -198,6 +198,8 @@ y a `.env.example`; `env.test.ts` lo exige.
    `lockRow`** (toma el turno); si se lee antes, dos peticiones simultáneas ven el mismo stock.
    Para responder un error desde dentro se lanza `HttpError`, que revierte todo. Qué le hace al
    stock cada movimiento manual está en `src/lib/stock.ts`. Lo cuida `concurrency.db.test.ts`.
+   Toda cantidad se redondea a 3 decimales con `roundQty` (`src/lib/quantity.ts`) al entrar
+   (`quantityField`), al sumar y al guardar; nunca compares cantidades sin redondear.
    Lo vigilan `movements.db.test.ts` y `daily-inventory.db.test.ts` (reglas RN-I01 a RN-I08): toda ruta
    nueva que mueva stock agrega ahí su caso, con la comprobación `expectLedger` (stock = partida + Σ movimientos).
 3. **No crear tabla de usuarios en modo integrated.** `userId` y `userName` en movimientos son strings copiados del JWT, no foreign keys.

@@ -18,6 +18,7 @@ import {
   DialogDescription,
 } from "@/components/ui/dialog";
 import { formatStock } from "@/lib/utils";
+import { roundQty } from "@/lib/quantity";
 import { BottleLevelSelector, ReserveCounter, BottleLevelBadge, ShotsCopeoToggle, ShotsCopeoBadge } from "@/components/inventario/bottle-level-selector";
 import { ProductJumpSearch, useProductJump, type JumpOption } from "@/components/inventario/product-jump-search";
 import { isBottleTrackedSlug, isBottleLevel, isShotsCopeoTrackedSlug, emptyOpenBottle, type BottleLevel } from "@/lib/bottle";
@@ -142,7 +143,7 @@ function calcMovements(movements: Movement[], productId: string) {
       else exits += Math.abs(m.quantity);
     }
   }
-  return { entries, exits };
+  return { entries: roundQty(entries), exits: roundQty(exits) };
 }
 
 /** Parser: "" o NaN → null, lo demás → número >= 0 (negativos → 0). Admite fracciones ("1/2", "7 1/2"). */
@@ -150,7 +151,7 @@ function parseField(value: string | undefined): number | null {
   if (value === undefined || value.trim() === "") return null;
   const n = parseNumericValue(value);
   if (isNaN(n)) return null;
-  return n < 0 ? 0 : n;
+  return n < 0 ? 0 : roundQty(n);
 }
 
 /** ¿El producto/item se controla por nivel de botella (subcategoría Cócteles)? */
@@ -388,8 +389,8 @@ function DiscrepancyDialog({
 
 // Movimientos manuales ya registrados hoy (no forman parte del conteo inicial).
 function TodayMovesHint({ product, block }: { product: Product; block?: boolean }) {
-  const net = product.currentStock - product.openingStock;
-  if (Math.abs(net) <= 0.001) return null;
+  const net = roundQty(product.currentStock - product.openingStock);
+  if (net === 0) return null;
   return (
     <span className={`${block ? "block " : ""}text-[11px] text-blue-600`}>
       Hoy {net > 0 ? "+" : ""}{formatStock(net, product.unit)} en movimientos
@@ -401,7 +402,7 @@ function TodayMovesHint({ product, block }: { product: Product; block?: boolean 
 // medianoche). No van en el conteo final: el cierre los deja encima del stock contado.
 function LaterMovesHint({ item }: { item: InventoryItem }) {
   const net = item.laterNet ?? 0;
-  if (Math.abs(net) <= 0.001) return null;
+  if (net === 0) return null;
   return (
     <span className="block text-[11px] font-normal text-amber-700">
       {net > 0 ? "+" : ""}{formatStock(net, item.product.unit)} registrados después de este día: no los incluyas en el conteo
@@ -509,7 +510,7 @@ function CreateView({ date, allProducts, category }: { date: string; allProducts
       }
       return {
         productId: p.id,
-        initialCount: parseNumericValue(counts[p.id]) || 0,
+        initialCount: roundQty(parseNumericValue(counts[p.id]) || 0),
         shotsCopeo: isShotsCopeoTrackedSlug(p.category?.slug) ? (shotsCopeoFlags[p.id] ?? false) : undefined,
       };
     });
@@ -538,8 +539,8 @@ function CreateView({ date, allProducts, category }: { date: string; allProducts
       .map((i) => {
         const p = allProducts.find((pr) => pr.id === i.productId);
         if (!p || productIsBottle(p)) return null;
-        const diff = i.initialCount - p.openingStock;
-        if (Math.abs(diff) <= 0.001) return null;
+        const diff = roundQty(i.initialCount - p.openingStock);
+        if (diff === 0) return null;
         return {
           productId: p.id,
           name: p.name,
@@ -1116,7 +1117,7 @@ function OpenView({
     () =>
       numericItems.map((item) => {
         const { entries, exits } = calcMovements(movements, item.productId);
-        const expected = item.initialCount + entries - exits;
+        const expected = roundQty(item.initialCount + entries - exits);
 
         const finalStr = finalCounts[item.productId] ?? "";
         const finalEntered = finalStr.trim() !== "";
@@ -1133,7 +1134,7 @@ function OpenView({
         // Diferencia que falta explicar tras aplicar las NR manuales (solo si ya
         // se ingresó el conteo real). El lado que el usuario NO ingresó la absorbe:
         // sobrante → entrada NR, faltante → salida NR. Así nunca queda residual.
-        const gap = finalEntered ? finalNum - (expected + manualEntry - manualExit) : 0;
+        const gap = finalEntered ? roundQty(finalNum - (expected + manualEntry - manualExit)) : 0;
         const autoEntry = entryNum === null && gap > 0 ? gap : 0;
         const autoExit  = exitNum  === null && gap < 0 ? -gap : 0;
 
@@ -1141,8 +1142,8 @@ function OpenView({
         const effExit  = exitNum  ?? autoExit;
 
         // Esperado en vivo = inicial + entradas (reg + NR) − salidas (reg + NR).
-        const calculated = item.initialCount + entries - exits + effEntry - effExit;
-        const diff = finalNum - calculated;
+        const calculated = roundQty(expected + effEntry - effExit);
+        const diff = roundQty(finalNum - calculated);
 
         return {
           item,
@@ -1741,12 +1742,12 @@ function ClosedView({
   const numericItems = inventory.items.filter((i) => !productIsBottle(i.product));
   const rows = numericItems.map((item) => {
     const { entries, exits } = calcMovements(movements, item.productId);
-    const expected = item.initialCount + entries - exits;
+    const expected = roundQty(item.initialCount + entries - exits);
     const unregEntry = item.unregisteredEntry ?? 0;
     const unregExit  = item.unregisteredExit  ?? 0;
     const finalCount = item.finalCount ?? 0;
-    const calculated = expected + unregEntry - unregExit;
-    const diff = finalCount - calculated;
+    const calculated = roundQty(expected + unregEntry - unregExit);
+    const diff = roundQty(finalCount - calculated);
     return { item, entries, exits, expected, unregEntry, unregExit, finalCount, calculated, diff };
   });
 

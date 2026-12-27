@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { auth } from "@/lib/auth";
+import { roundQty } from "@/lib/quantity";
 import { prisma } from "@/lib/db";
 import { canAccessInventory } from "@/lib/permissions";
 
@@ -28,7 +29,7 @@ export async function GET(req: Request) {
       product: { id: p.id, name: p.name, unit: p.unit },
       currentStock: p.currentStock,
       minStock: p.minStock,
-      deficit: p.minStock - p.currentStock,
+      deficit: roundQty(p.minStock - p.currentStock),
       category: p.category,
     }));
 

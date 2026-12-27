@@ -2,11 +2,13 @@
 // de la transacción (ver write-tx.ts) y devuelve qué movimiento guardar y cómo queda el
 // producto, o lanza el HttpError que ve el usuario.
 //
-// Regla única: el cambio de `currentStock` es SIEMPRE igual a la cantidad del movimiento.
+// Regla única: el cambio de `currentStock` es SIEMPRE igual a la cantidad del movimiento, con
+// la precisión de quantity.ts.
 
 import type { Prisma } from "@/generated/prisma/client";
 import { addBottleEntry, bottleStock, isBottleLevel } from "@/lib/bottle";
 import { HttpError } from "@/lib/http-error";
+import { roundQty } from "@/lib/quantity";
 
 export type StockProduct = {
   currentStock: number;
@@ -38,11 +40,13 @@ export function planNumericMovement(product: StockProduct, input: MovementInput)
     input.quantity;
 
   // Sobre el delta ya normalizado: cubre la salida y el ajuste negativo.
-  if (quantity < 0 && product.currentStock + quantity < 0) throw new HttpError(400, "Stock insuficiente");
+  if (quantity === 0) throw new HttpError(400, "La cantidad no puede ser 0");
+  const newStock = roundQty(product.currentStock + quantity);
+  if (quantity < 0 && newStock < 0) throw new HttpError(400, "Stock insuficiente");
 
   return {
     movement: { type: input.type, quantity, notes: input.notes ?? null },
-    product: { currentStock: { increment: quantity } },
+    product: { currentStock: newStock },
   };
 }
 
@@ -60,7 +64,7 @@ export function planBottleMovement(product: StockProduct, input: MovementInput):
       movement: {
         type: "ADJUSTMENT",
         source: "bottle_adjust",
-        quantity: newStock - product.currentStock,
+        quantity: roundQty(newStock - product.currentStock),
         notes: input.notes?.trim() || autoNote,
       },
       product: { bottleLevel: level, reserveBottles: newReserve, currentStock: newStock },

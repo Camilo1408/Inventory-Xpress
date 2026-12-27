@@ -1,4 +1,5 @@
 import { requirePageSession } from "@/lib/page-guard";
+import { roundQty } from "@/lib/quantity";
 import { prisma } from "@/lib/db";
 import { needsRestock, isBottleLevel, bottleLevelMeta, isBottleTrackedSlug } from "@/lib/bottle";
 import { AlertasClient } from "./alertas-client";
@@ -46,7 +47,7 @@ export default async function AlertasPage() {
         unit: p.unit,
         currentStock: p.currentStock,
         minStock: p.minStock,
-        deficit: p.minStock - p.currentStock,
+        deficit: roundQty(p.minStock - p.currentStock),
         quantityToOrder: p.minStock * 2 - p.currentStock,
         rootCategory: root,
         subCategory: sub,

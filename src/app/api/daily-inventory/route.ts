@@ -4,13 +4,14 @@ import { canViewDailyCategory, canOpenDailyCategory } from "@/lib/permissions";
 import { isBottleTrackedSlug, isBottleLevel, isShotsCopeoTrackedSlug } from "@/lib/bottle";
 import { audit, auditInTx } from "@/lib/audit";
 import { isPrismaError } from "@/lib/http-error";
+import { roundQty } from "@/lib/quantity";
 import { writeTx } from "@/lib/write-tx";
 import { NextRequest, NextResponse } from "next/server";
 import { config } from "@/lib/config";
 import { businessToday, businessDayRange } from "@/lib/dates";
-import { laterManualNet, openingStocks } from "@/lib/daily-opening";
+import { laterManualNet, manualTotals, openingStocks } from "@/lib/daily-opening";
 import { z } from "zod";
-import { parseBody, parseValue } from "@/lib/api-body";
+import { parseBody, parseValue, quantityField } from "@/lib/api-body";
 
 // Solo el sobre: los ítems se validan más abajo (después del permiso), como antes.
 const createDailySchema = z.object({
@@ -21,7 +22,7 @@ const createDailySchema = z.object({
 
 const createItemSchema = z.object({
   productId: z.string(),
-  initialCount: z.number().optional(),
+  initialCount: quantityField().optional(),
   note: z.string().nullish(),
   bottleLevel: z.string().nullish(),
   reserveBottles: z.number().nullish(),
@@ -103,15 +104,9 @@ export async function GET(req: NextRequest) {
   const later = await laterManualNet(inventory.items.map((i) => i.productId), date);
 
   const itemsWithCalc = inventory.items.map((item) => {
-    const prods    = movements.filter((m) => m.productId === item.productId);
-    const entries  = prods
-      .filter((m) => m.type === "ENTRY" || (m.type === "ADJUSTMENT" && m.quantity > 0))
-      .reduce((s, m) => s + Math.abs(m.quantity), 0);
-    const exits    = prods
-      .filter((m) => m.type === "EXIT" || (m.type === "ADJUSTMENT" && m.quantity < 0))
-      .reduce((s, m) => s + Math.abs(m.quantity), 0);
-    const expected = item.initialCount + entries - exits;
-    const discrepancy = item.finalCount !== null ? item.finalCount - expected : null;
+    const { entries, exits } = manualTotals(movements, item.productId);
+    const expected = roundQty(item.initialCount + entries - exits);
+    const discrepancy = item.finalCount !== null ? roundQty(item.finalCount - expected) : null;
     const laterNet = later.get(item.productId) ?? 0;
     return { ...item, entries, exits, expected, discrepancy, laterNet };
   });
@@ -221,7 +216,7 @@ export async function POST(req: NextRequest) {
       const opening = await openingStocks(inventory.items.map((i) => i.productId), date, tx);
       for (const item of inventory.items) {
         if (isBottleTrackedSlug(loaded.slugByProduct.get(item.productId))) continue; // ítems de botella no tocan stock
-        const delta = item.initialCount - (opening.get(item.productId) ?? item.product.currentStock);
+        const delta = roundQty(item.initialCount - (opening.get(item.productId) ?? item.product.currentStock));
         if (delta === 0) continue;
 
         const userNote = noteByProduct.get(item.productId);
@@ -243,7 +238,7 @@ export async function POST(req: NextRequest) {
         });
         await tx.product.update({
           where: { id: item.productId },
-          data: { currentStock: { increment: delta } },
+          data: { currentStock: roundQty(item.product.currentStock + delta) },
         });
       }
 

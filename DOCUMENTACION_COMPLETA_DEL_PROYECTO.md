@@ -416,6 +416,9 @@ Role     1─N User              (customRole; solo standalone)
    escritura (`src/lib/write-tx.ts`): dos salidas simultáneas no dejan el stock en negativo y
    una jornada no se cierra, reabre o descarta dos veces. La auditoría de estas operaciones va
    en la misma transacción. Si la base está ocupada se reintenta hasta 4 veces.
+   Las cantidades tienen **precisión única de 3 decimales** (`src/lib/quantity.ts`): 1 gramo en
+   kilos o 1 mililitro en litros. Se redondean al entrar, al sumar y al guardar. Un tercio se
+   guarda como 0.333: tres salidas de 1/3 dejan 0.001, que el siguiente conteo corrige.
 2. En **modo integrated** no hay tabla de usuarios: `userId`/`userName` en los movimientos
    son *strings* copiados del JWT (no claves foráneas).
 3. El `slug` de una categoría es **estable**: se genera una vez al crear y no cambia aunque

@@ -1,5 +1,6 @@
 import { prisma } from "@/lib/db";
 import { businessDayRange, businessDayStart } from "@/lib/dates";
+import { roundQty } from "@/lib/quantity";
 
 type Db = Pick<typeof prisma, "product" | "stockMovement">;
 
@@ -32,7 +33,7 @@ export async function openingStocks(
     }),
   ]);
   const netToday = new Map(sums.map((s) => [s.productId, s._sum.quantity ?? 0]));
-  return new Map(products.map((p) => [p.id, p.currentStock - (netToday.get(p.id) ?? 0)]));
+  return new Map(products.map((p) => [p.id, roundQty(p.currentStock - (netToday.get(p.id) ?? 0))]));
 }
 
 /**
@@ -58,5 +59,23 @@ export async function laterManualNet(
     where: { productId: { in: productIds }, source: null, createdAt: { gt: end } },
     _sum: { quantity: true },
   });
-  return new Map(sums.map((s) => [s.productId, s._sum.quantity ?? 0]));
+  return new Map(sums.map((s) => [s.productId, roundQty(s._sum.quantity ?? 0)]));
+}
+
+/**
+ * Entradas y salidas de un producto entre los movimientos dados. Un ajuste manual cuenta como
+ * entrada si suma y como salida si resta. Las dos se devuelven en positivo.
+ */
+export function manualTotals(
+  movements: readonly { productId: string; quantity: number }[],
+  productId: string,
+): { entries: number; exits: number } {
+  let entries = 0;
+  let exits = 0;
+  for (const m of movements) {
+    if (m.productId !== productId) continue;
+    if (m.quantity > 0) entries += m.quantity;
+    else exits -= m.quantity;
+  }
+  return { entries: roundQty(entries), exits: roundQty(exits) };
 }

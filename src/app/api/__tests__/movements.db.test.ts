@@ -59,6 +59,25 @@ afterAll(async () => {
 });
 
 describe("POST /api/movements — productos numéricos", () => {
+  it("[NEG] decimales: sacar 0.9 y luego 0.1 de un stock de 1 lo deja en 0 (antes, «Stock insuficiente»)", async () => {
+    await prisma.product.update({ where: { id: harina.id }, data: { currentStock: 1 } });
+    expect((await move({ productId: harina.id, type: "EXIT", quantity: 0.9 })).status).toBe(201);
+    expect((await move({ productId: harina.id, type: "EXIT", quantity: 0.1 })).status).toBe(201);
+    expect((await expectLedger(harina.id, 1)).currentStock).toBe(0);
+  });
+
+  it("decimales: diez entradas de 0.1 suman 1 exacto; la cantidad se guarda con 3 decimales", async () => {
+    for (let i = 0; i < 10; i++) await move({ productId: harina.id, type: "ENTRY", quantity: 0.1 });
+    expect((await expectLedger(harina.id, 10)).currentStock).toBe(11);
+    await move({ productId: harina.id, type: "ENTRY", quantity: 1 / 3 });
+    expect((await prisma.product.findUniqueOrThrow({ where: { id: harina.id } })).currentStock).toBe(11.333);
+  });
+
+  it.each([0, 0.0004])("[NEG] una cantidad de %d responde 400 y no deja movimiento", async (quantity) => {
+    expect((await move({ productId: harina.id, type: "ENTRY", quantity })).status).toBe(400);
+    expect(await prisma.stockMovement.count()).toBe(0);
+  });
+
   it("[RN-I01] una entrada suma al stock y deja un movimiento con el usuario de la sesión", async () => {
     const res = await move({ productId: harina.id, type: "ENTRY", quantity: 2.5, notes: "Compra" });
     expect(res.status).toBe(201);

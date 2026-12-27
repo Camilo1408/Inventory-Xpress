@@ -4,14 +4,15 @@ import { canDailyCategory, canDoStockCount, canReopenDailyInventory, type DailyA
 import { isBottleTrackedSlug, isBottleLevel, isShotsCopeoTrackedSlug, bottleStock } from "@/lib/bottle";
 import { audit, auditInTx } from "@/lib/audit";
 import { HttpError } from "@/lib/http-error";
+import { roundQty } from "@/lib/quantity";
 import { handleHttpErrors } from "@/lib/route-errors";
 import { lockRow, writeTx } from "@/lib/write-tx";
 import { NextRequest, NextResponse } from "next/server";
 import { config } from "@/lib/config";
 import { businessDayRange } from "@/lib/dates";
-import { laterManualNet, openingStocks } from "@/lib/daily-opening";
+import { laterManualNet, manualTotals, openingStocks } from "@/lib/daily-opening";
 import { z } from "zod";
-import { parseBody, parseValue } from "@/lib/api-body";
+import { parseBody, parseValue, quantityField } from "@/lib/api-body";
 
 // Los arreglos se validan en cada acción (después del permiso), como antes.
 const patchDailySchema = z.object({
@@ -21,13 +22,13 @@ const patchDailySchema = z.object({
   initialCounts: z.unknown().optional(),
 });
 
-const initialCountSchema = z.object({ productId: z.string(), initialCount: z.number() });
+const initialCountSchema = z.object({ productId: z.string(), initialCount: quantityField() });
 
 const finalCountSchema = z.object({
   productId: z.string(),
-  finalCount: z.number().optional(),
-  unregisteredEntry: z.number().nullish(),
-  unregisteredExit: z.number().nullish(),
+  finalCount: quantityField().optional(),
+  unregisteredEntry: quantityField().nullish(),
+  unregisteredExit: quantityField().nullish(),
   entryReason: z.string().nullish(),
   entryTime: z.string().nullish(),
   bottleLevel: z.string().nullish(),
@@ -161,9 +162,9 @@ export async function PATCH(
             if (ic.initialCount === item.initialCount) continue;
             // delta respecto al conteo inicial PREVIO: preserva movimientos manuales
             // que ya hayan ocurrido hoy después de abrir la jornada.
-            const delta = ic.initialCount - item.initialCount;
+            const delta = roundQty(ic.initialCount - item.initialCount);
             const existing = adjustByItem.get(item.id);
-            const newAdjustQty = (existing?.quantity ?? 0) + delta;
+            const newAdjustQty = roundQty((existing?.quantity ?? 0) + delta);
 
             await tx.dailyInventoryItem.update({ where: { id: item.id }, data: { initialCount: ic.initialCount } });
             if (existing) {
@@ -176,14 +177,14 @@ export async function PATCH(
                 },
               });
             }
-            await tx.product.update({ where: { id: ic.productId }, data: { currentStock: { increment: delta } } });
+            await tx.product.update({ where: { id: ic.productId }, data: { currentStock: roundQty(prod.currentStock + delta) } });
           } else {
             // ── Producto NUEVO (creado durante la jornada): se suma al conteo ──────
             // Reconcilia el stock igual que la apertura: delta = conteo − stock de inicio del día.
             const created = await tx.dailyInventoryItem.create({
               data: { dailyInventoryId: id, productId: ic.productId, initialCount: ic.initialCount },
             });
-            const delta = ic.initialCount - (opening.get(ic.productId) ?? prod.currentStock);
+            const delta = roundQty(ic.initialCount - (opening.get(ic.productId) ?? prod.currentStock));
             if (delta !== 0) {
               await tx.stockMovement.create({
                 data: {
@@ -191,7 +192,7 @@ export async function PATCH(
                   userId, userName, dailyInventoryItemId: created.id, source: "daily_open_adjust",
                 },
               });
-              await tx.product.update({ where: { id: ic.productId }, data: { currentStock: { increment: delta } } });
+              await tx.product.update({ where: { id: ic.productId }, data: { currentStock: roundQty(prod.currentStock + delta) } });
             }
           }
         }
@@ -352,7 +353,7 @@ export async function PATCH(
       const autoSumByItem = new Map<string, number>();
       for (const m of existingAuto) {
         autoByKey.set(`${m.dailyInventoryItemId}:${m.source}`, { id: m.id, quantity: m.quantity });
-        autoSumByItem.set(m.dailyInventoryItemId!, (autoSumByItem.get(m.dailyInventoryItemId!) ?? 0) + m.quantity);
+        autoSumByItem.set(m.dailyInventoryItemId!, roundQty((autoSumByItem.get(m.dailyInventoryItemId!) ?? 0) + m.quantity));
       }
 
       // Stock actual por producto — base para garantizar que el cierre deje el stock
@@ -403,22 +404,17 @@ export async function PATCH(
           let e = hasEntry ? fc.unregisteredEntry! : 0;
           let x = hasExit  ? fc.unregisteredExit!  : 0;
 
-          const regEntries = dayMovements
-            .filter((m) => m.productId === fc.productId && (m.type === "ENTRY" || (m.type === "ADJUSTMENT" && m.quantity > 0)))
-            .reduce((s, m) => s + Math.abs(m.quantity), 0);
-          const regExits = dayMovements
-            .filter((m) => m.productId === fc.productId && (m.type === "EXIT" || (m.type === "ADJUSTMENT" && m.quantity < 0)))
-            .reduce((s, m) => s + Math.abs(m.quantity), 0);
-          const expected = item.initialCount + regEntries - regExits;
+          const { entries, exits } = manualTotals(dayMovements, fc.productId);
+          const expected = roundQty(item.initialCount + entries - exits);
 
           // Auto-cálculo: la diferencia que reste tras aplicar las NR manuales se
           // atribuye al lado que el usuario NO ingresó — sobrante → entrada,
           // faltante → salida — de modo que el conteo real quede explicado sin residual.
           // Ítem que no es de botella: el guarda de arriba exige que finalCount sea número.
           const counted = fc.finalCount ?? 0;
-          const gap = counted - (expected + e - x);
-          if (!hasEntry && gap > 0) e += gap;
-          if (!hasExit  && gap < 0) x += -gap;
+          const gap = roundQty(counted - (expected + e - x));
+          if (!hasEntry && gap > 0) e = roundQty(e + gap);
+          if (!hasExit  && gap < 0) x = roundQty(x - gap);
 
           const entryReason = (fc.entryReason ?? "").trim() || null;
           const entryTime   = (fc.entryTime ?? "").trim() || null;
@@ -441,9 +437,11 @@ export async function PATCH(
         // Stock base = stock actual SIN los movimientos de cierres previos de este ítem.
         // Garantiza idempotencia al recerrar y que el stock final == conteo final.
         // Sin los movimientos registrados después del día: esos quedan encima del conteo.
-        const baseStock =
-          (stockByProduct.get(item.productId) ?? 0) - (autoSumByItem.get(item.id) ?? 0) - (later.get(item.productId) ?? 0);
-        const residual = finalCount - baseStock - e + x;
+        const laterNet = later.get(item.productId) ?? 0;
+        const baseStock = roundQty(
+          (stockByProduct.get(item.productId) ?? 0) - (autoSumByItem.get(item.id) ?? 0) - laterNet,
+        );
+        const residual = roundQty(finalCount - baseStock - e + x);
 
         await tx.dailyInventoryItem.update({
           where: { id: item.id },
@@ -456,28 +454,30 @@ export async function PATCH(
             ...(shotsCopeoEligible ? { shotsCopeo } : {}),
           },
         });
-        // Write-through a Product: solo para Licores/Vinos (única subcategoría elegible).
-        if (shotsCopeoEligible) {
-          await tx.product.update({ where: { id: item.productId }, data: { shotsCopeo } });
-        }
+        // El stock queda en el conteo más lo registrado después del día. Es lo mismo que sumarle
+        // a la base e − x + residual, los movimientos que se guardan abajo.
+        await tx.product.update({
+          where: { id: item.productId },
+          data: {
+            currentStock: roundQty(finalCount + laterNet),
+            // Solo para Licores/Vinos (única subcategoría elegible).
+            ...(shotsCopeoEligible ? { shotsCopeo } : {}),
+          },
+        });
 
         const entryNote = e > 0
           ? `Entrada no registrada — inventario diario ${inventory.date}. Hora: ${entryTime}. Motivo: ${entryReason}`
           : `Entrada no registrada — inventario diario ${inventory.date}`;
 
-        // Movimientos auto-generados (qty con signo). currentStock se ajusta por el delta
-        // respecto al valor previo, de modo que recerrar edite en lugar de duplicar.
+        // Movimientos auto-generados (qty con signo): recerrar los edita en lugar de duplicarlos.
         const targets = [
           { source: "daily_nr_entry",     type: "ENTRY",      qty: e,        note: entryNote },
-          { source: "daily_nr_exit",      type: "EXIT",       qty: -x,       note: `Salida no registrada — inventario diario ${inventory.date}` },
+          { source: "daily_nr_exit",      type: "EXIT",       qty: roundQty(-x),       note: `Salida no registrada — inventario diario ${inventory.date}` },
           { source: "daily_close_adjust", type: "ADJUSTMENT", qty: residual, note: `Ajuste por diferencia residual — inventario diario ${inventory.date}` },
         ];
 
         for (const t of targets) {
           const existing = autoByKey.get(`${item.id}:${t.source}`);
-          const oldQty = existing?.quantity ?? 0;
-          const delta = t.qty - oldQty;
-
           if (existing) {
             // Editar el registro existente (preserva el id / historial).
             await tx.stockMovement.update({
@@ -496,13 +496,6 @@ export async function PATCH(
                 dailyInventoryItemId: item.id,
                 source: t.source,
               },
-            });
-          }
-
-          if (delta !== 0) {
-            await tx.product.update({
-              where: { id: item.productId },
-              data: { currentStock: { increment: delta } },
             });
           }
         }
@@ -529,7 +522,7 @@ export async function PATCH(
         // Stock base = actual SIN el ajuste de un cierre previo de este ítem (idempotencia al
         // recerrar) y sin lo registrado después del día, igual que en los numéricos.
         const baseStock = (stockByProduct.get(fc.productId) ?? 0) - (autoSumByItem.get(item.id) ?? 0) - laterNet;
-        const qty = endOfDayStock - baseStock;
+        const qty = roundQty(endOfDayStock - baseStock);
         const existing = autoByKey.get(`${item.id}:daily_close_bottle`);
         const note = `Cierre inventario diario ${inventory.date}: nivel ${level ?? "sin botella"}, reserva ${reserve}`;
 
@@ -598,15 +591,9 @@ export async function PATCH(
     });
 
     const itemsWithCalc = closed.items.map((item) => {
-      const prods    = movements.filter((m) => m.productId === item.productId);
-      const entries  = prods
-        .filter((m) => m.type === "ENTRY" || (m.type === "ADJUSTMENT" && m.quantity > 0))
-        .reduce((s, m) => s + Math.abs(m.quantity), 0);
-      const exits    = prods
-        .filter((m) => m.type === "EXIT" || (m.type === "ADJUSTMENT" && m.quantity < 0))
-        .reduce((s, m) => s + Math.abs(m.quantity), 0);
-      const expected = item.initialCount + entries - exits;
-      const discrepancy = item.finalCount !== null ? item.finalCount - expected : null;
+      const { entries, exits } = manualTotals(movements, item.productId);
+      const expected = roundQty(item.initialCount + entries - exits);
+      const discrepancy = item.finalCount !== null ? roundQty(item.finalCount - expected) : null;
       return { ...item, entries, exits, expected, discrepancy };
     });
 
@@ -680,11 +667,16 @@ export async function DELETE(
         where: { dailyInventoryItemId: { in: itemIds }, source: "daily_open_adjust" },
         select: { productId: true, quantity: true },
       });
+      const products = await tx.product.findMany({
+        where: { id: { in: adjustments.map((a) => a.productId) } },
+        select: { id: true, currentStock: true },
+      });
+      const stock = new Map(products.map((p) => [p.id, p.currentStock]));
       for (const adj of adjustments) {
         if (adj.quantity === 0) continue;
         await tx.product.update({
           where: { id: adj.productId },
-          data: { currentStock: { decrement: adj.quantity } },
+          data: { currentStock: roundQty((stock.get(adj.productId) ?? 0) - adj.quantity) },
         });
       }
       // dailyInventoryItemId no tiene FK en cascada en StockMovement: limpiar

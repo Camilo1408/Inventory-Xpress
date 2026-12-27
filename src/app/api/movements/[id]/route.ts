@@ -6,13 +6,14 @@ import { isBottleTrackedSlug } from "@/lib/bottle";
 import { toBusinessDate } from "@/lib/dates";
 import { auditInTx } from "@/lib/audit";
 import { HttpError } from "@/lib/http-error";
+import { roundQty } from "@/lib/quantity";
 import { handleHttpErrors } from "@/lib/route-errors";
 import { lockRow, writeTx, type Tx } from "@/lib/write-tx";
 import { z } from "zod";
-import { parseBody } from "@/lib/api-body";
+import { parseBody, quantityField } from "@/lib/api-body";
 
 const correctMovementSchema = z.object({
-  quantity: z.number({ error: "Cantidad inválida" }).optional(),
+  quantity: quantityField("Cantidad inválida").optional(),
   notes: z.string({ error: "Notas inválidas" }).nullable().optional(),
 });
 
@@ -122,11 +123,11 @@ function productUpdateForDelta(loaded: LoadedMovement, delta: number): Prisma.Pr
     }
     return { reserveBottles: newReserve, currentStock: { increment: delta } };
   }
-  const newStock = product.currentStock + delta;
+  const newStock = roundQty(product.currentStock + delta);
   if (newStock < 0) {
     throw new HttpError(400, `La corrección dejaría el stock en ${newStock}. Verifica la cantidad.`);
   }
-  return { currentStock: { increment: delta } };
+  return { currentStock: newStock };
 }
 
 /** PATCH /api/movements/[id] — body { quantity?, notes? } */
@@ -171,7 +172,7 @@ export async function PATCH(req: Request, { params }: { params: Promise<{ id: st
       }
       const newNotes = body.notes === undefined ? movement.notes : body.notes?.trim() || null;
 
-      const delta = newQuantity - movement.quantity;
+      const delta = roundQty(newQuantity - movement.quantity);
       if (delta !== 0) {
         await tx.product.update({ where: { id: product.id }, data: productUpdateForDelta(loaded, delta) });
       }
@@ -203,7 +204,7 @@ export async function DELETE(_req: Request, { params }: { params: Promise<{ id: 
       const loaded = await loadEditableMovement(tx, id);
       const { movement, product } = loaded;
 
-      const delta = -movement.quantity; // revertir el efecto original
+      const delta = roundQty(-movement.quantity); // revertir el efecto original
       if (delta !== 0) {
         await tx.product.update({ where: { id: product.id }, data: productUpdateForDelta(loaded, delta) });
       }
