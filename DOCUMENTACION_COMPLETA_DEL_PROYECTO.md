@@ -786,8 +786,8 @@ Retención de **180 días** (6 meses); ver §21.
   sesión), `403` (sin permiso o feature desactivada), `404` (no encontrado), `409`
   (conflicto de estado — p. ej. corregir un movimiento con la jornada cerrada), `201` (creado).
 - El cliente muestra los errores con *toasts* (`sonner`), leyendo el campo `error`.
-- **La auditoría nunca rompe la operación** (salvo en usuarios, roles, jornadas y
-  corrección de movimientos, que la escriben en la misma transacción con `auditInTx`: sin rastro
+- **La auditoría nunca rompe la operación** (salvo en productos, categorías, perfil,
+  usuarios, roles, jornadas y corrección de movimientos, que la escriben en la misma transacción con `auditInTx`: sin rastro
   no hay cambio): si falla el registro, hace `console.error` y la
   operación principal continúa (`audit.ts`).
 - El **webhook de sincronización con Nómina** es *best-effort*: si Nómina no responde, no

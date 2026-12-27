@@ -27,6 +27,12 @@ const ACTION_LABEL: Record<string, string> = {
   "role.create": "Rol creado",
   "role.edit": "Rol editado",
   "role.delete": "Rol eliminado",
+  "product.create": "Producto creado",
+  "product.edit": "Producto editado",
+  "product.delete": "Producto borrado",
+  "category.edit": "Categoría editada",
+  "category.delete": "Categoría eliminada",
+  "profile.edit": "Datos de acceso propios",
 };
 
 const ACTION_BADGE: Record<string, string> = {
@@ -48,6 +54,12 @@ const ACTION_BADGE: Record<string, string> = {
   "role.create": "bg-violet-100 text-violet-700 border-0",
   "role.edit": "bg-amber-100 text-amber-700 border-0",
   "role.delete": "bg-red-100 text-red-700 border-0",
+  "product.create": "bg-violet-100 text-violet-700 border-0",
+  "product.edit": "bg-amber-100 text-amber-700 border-0",
+  "product.delete": "bg-red-100 text-red-700 border-0",
+  "category.edit": "bg-amber-100 text-amber-700 border-0",
+  "category.delete": "bg-red-100 text-red-700 border-0",
+  "profile.edit": "bg-amber-100 text-amber-700 border-0",
 };
 
 export default async function AuditoriaPage({

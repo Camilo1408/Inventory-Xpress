@@ -4,7 +4,10 @@ import { prisma } from "@/lib/db";
 import { canManageCategories, canAccessInventory, dailyCategoryKeys } from "@/lib/permissions";
 import { uniqueSlug } from "@/lib/slug";
 import { notifyNominaCategoryCreated } from "@/lib/permission-registry";
-import { audit } from "@/lib/audit";
+import { auditInTx } from "@/lib/audit";
+import { HttpError } from "@/lib/http-error";
+import { handleHttpErrors } from "@/lib/route-errors";
+import { lockRow, writeTx } from "@/lib/write-tx";
 import { z } from "zod";
 import { parseBody } from "@/lib/api-body";
 
@@ -51,73 +54,64 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: "El nombre es requerido" }, { status: 400 });
   }
 
-  // Si tiene parentId, verificar que el padre existe y es raíz (sin parentId)
-  if (body.parentId) {
-    const parent = await prisma.category.findUnique({ where: { id: body.parentId } });
-    if (!parent) return NextResponse.json({ error: "Categoría padre no encontrada" }, { status: 404 });
-    if (parent.parentId) return NextResponse.json({ error: "Solo se permite un nivel de subcategorías" }, { status: 400 });
-  }
+  const name = body.name.trim();
+  const parentId = body.parentId || null;
+  const actor = { userId: session.user.id, userName: session.user.name ?? session.user.username };
 
-  // Validar nombre único dentro del mismo nivel
-  const duplicate = await prisma.category.findFirst({
-    where: {
-      name: { equals: body.name.trim() },
-      parentId: body.parentId ?? null,
-      active: true,
-    },
-  });
-  if (duplicate) {
-    return NextResponse.json({ error: "Ya existe una categoría con ese nombre en este nivel" }, { status: 409 });
-  }
+  return handleHttpErrors(async () => {
+    const { category, slug } = await writeTx(async (tx) => {
+      // El turno primero: dos altas simultáneas no repiten nombre, slug ni orden.
+      await lockRow(tx, "Category", parentId ?? "");
 
-  // Slug único y estable (base del contrato de permisos por categoría con Nómina).
-  const existingSlugs = await prisma.category.findMany({
-    where: { slug: { not: null } },
-    select: { slug: true },
-  });
-  const used = new Set(existingSlugs.map((c) => c.slug as string));
-  const slug = uniqueSlug(body.name.trim(), used);
+      // Si tiene parentId, verificar que el padre existe y es raíz (sin parentId)
+      if (parentId) {
+        const parent = await tx.category.findUnique({ where: { id: parentId } });
+        if (!parent) throw new HttpError(404, "Categoría padre no encontrada");
+        if (parent.parentId) throw new HttpError(400, "Solo se permite un nivel de subcategorías");
+      }
 
-  // sortOrder: al final dentro de su nivel (hermanos con el mismo parentId).
-  const lastSibling = await prisma.category.findFirst({
-    where: { parentId: body.parentId ?? null },
-    orderBy: { sortOrder: "desc" },
-    select: { sortOrder: true },
-  });
-  const sortOrder = (lastSibling?.sortOrder ?? 0) + 1;
+      // Validar nombre único dentro del mismo nivel
+      const duplicate = await tx.category.findFirst({ where: { name: { equals: name }, parentId, active: true } });
+      if (duplicate) throw new HttpError(409, "Ya existe una categoría con ese nombre en este nivel");
 
-  const category = await prisma.category.create({
-    data: {
-      name: body.name.trim(),
-      parentId: body.parentId ?? null,
-      slug,
-      sortOrder,
-    },
-  });
+      // Slug único y estable (base del contrato de permisos por categoría con Nómina).
+      const existingSlugs = await tx.category.findMany({ where: { slug: { not: null } }, select: { slug: true } });
+      const slug = uniqueSlug(name, new Set(existingSlugs.map((c) => c.slug as string)));
 
-  const userId = session.user.id;
-  const userName = session.user.name ?? session.user.username;
+      // sortOrder: al final dentro de su nivel (hermanos con el mismo parentId).
+      const lastSibling = await tx.category.findFirst({
+        where: { parentId },
+        orderBy: { sortOrder: "desc" },
+        select: { sortOrder: true },
+      });
+      const category = await tx.category.create({
+        data: { name, parentId, slug, sortOrder: (lastSibling?.sortOrder ?? 0) + 1 },
+      });
 
-  // Solo las categorías RAÍZ son categorías de inventario con permisos propios.
-  if (!body.parentId) {
-    await audit({
-      action: "category.create", entityType: "Category", entityId: category.id,
-      categoryId: category.id, categoryName: category.name, userId, userName,
-      summary: `Categoría de inventario "${category.name}" creada (slug: ${slug})`,
+      const about = { entityType: "Category", entityId: category.id, categoryId: category.id, categoryName: name, ...actor };
+      // Solo las categorías RAÍZ son categorías de inventario con permisos propios.
+      if (parentId) {
+        await auditInTx(tx, { ...about, action: "category.create", summary: `Subcategoría "${name}" creada` });
+      } else {
+        await auditInTx(tx, {
+          ...about,
+          action: "category.create",
+          summary: `Categoría de inventario "${name}" creada (slug: ${slug})`,
+        });
+        // Registro de auto-creación de permisos. Las claves quedan disponibles para que
+        // Nómina las espeje y asigne por defecto a PROPRIETARY/SUPERADMIN/ADMIN.
+        await auditInTx(tx, {
+          ...about,
+          action: "category.permissions.autocreate",
+          summary: `Permisos auto-registrados para "${name}": ${dailyCategoryKeys(slug).join(", ")}`,
+        });
+      }
+      return { category, slug };
     });
-    // Registro de auto-creación de permisos. Las claves quedan disponibles para que
-    // Nómina las espeje y asigne por defecto a PROPRIETARY/SUPERADMIN/ADMIN.
-    const keys = dailyCategoryKeys(slug);
-    await audit({
-      action: "category.permissions.autocreate", entityType: "Category", entityId: category.id,
-      categoryId: category.id, categoryName: category.name, userId, userName,
-      summary: `Permisos auto-registrados para "${category.name}": ${keys.join(", ")}`,
-    });
-    // Notificación push best-effort a Nómina para que registre las claves y las
-    // asigne a los roles por defecto. Si no hay URL configurada, Nómina reconcilia
-    // vía GET /api/inventory-permissions. No bloquea la creación.
-    await notifyNominaCategoryCreated({ slug, name: category.name, keys });
-  }
 
-  return NextResponse.json({ category }, { status: 201 });
+    // Ya confirmada, aviso best-effort a Nómina para que registre las claves y las asigne a los
+    // roles por defecto. Si no responde, Nómina reconcilia vía GET /api/inventory-permissions.
+    if (!parentId) await notifyNominaCategoryCreated({ slug, name, keys: dailyCategoryKeys(slug) });
+    return NextResponse.json({ category }, { status: 201 });
+  });
 }

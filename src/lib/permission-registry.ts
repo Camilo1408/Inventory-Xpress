@@ -50,6 +50,7 @@ export async function notifyNominaCategoryCreated(entry: CategoryPermissionEntry
   try {
     await fetch(url, {
       method: "POST",
+      signal: AbortSignal.timeout(5_000), // quien crea la categoría espera esta respuesta
       headers: {
         "Content-Type": "application/json",
         ...(process.env.NOMINA_SYNC_SECRET ? { "x-sync-secret": process.env.NOMINA_SYNC_SECRET } : {}),

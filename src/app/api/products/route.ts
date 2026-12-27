@@ -4,6 +4,10 @@ import { prisma } from "@/lib/db";
 import { canCreateProducts, canAccessInventory } from "@/lib/permissions";
 import { isBottleLevel } from "@/lib/bottle";
 import { roundQty } from "@/lib/quantity";
+import { auditInTx } from "@/lib/audit";
+import { HttpError } from "@/lib/http-error";
+import { handleHttpErrors } from "@/lib/route-errors";
+import { lockRow, writeTx } from "@/lib/write-tx";
 import { z } from "zod";
 import { parseBody } from "@/lib/api-body";
 
@@ -59,17 +63,32 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: "Nombre, categoría y unidad son requeridos" }, { status: 400 });
   }
 
-  const product = await prisma.product.create({
-    data: {
-      name: body.name.trim(),
-      categoryId: body.categoryId,
-      unit: body.unit.trim(),
-      minStock: body.minStock ?? 0,
-      imageUrl: body.imageUrl ?? null,
-      alertBottleLevel: isBottleLevel(body.alertBottleLevel) ? body.alertBottleLevel : null,
-    },
-    include: { category: { select: { id: true, name: true } } },
-  });
+  const { name, unit, categoryId } = body;
+  return handleHttpErrors(async () => {
+    const product = await writeTx(async (tx) => {
+      await lockRow(tx, "Category", categoryId);
+      const category = await tx.category.findUnique({ where: { id: categoryId }, select: { id: true } });
+      if (!category) throw new HttpError(400, "La categoría no existe");
 
-  return NextResponse.json({ product }, { status: 201 });
+      const created = await tx.product.create({
+        data: {
+          name: name.trim(),
+          categoryId,
+          unit: unit.trim(),
+          minStock: body.minStock ?? 0,
+          imageUrl: body.imageUrl ?? null,
+          alertBottleLevel: isBottleLevel(body.alertBottleLevel) ? body.alertBottleLevel : null,
+        },
+        include: { category: { select: { id: true, name: true } } },
+      });
+      await auditInTx(tx, {
+        action: "product.create", entityType: "Product", entityId: created.id,
+        categoryId, categoryName: created.category?.name,
+        userId: session.user.id, userName: session.user.name ?? session.user.username,
+        summary: `Creó el producto "${created.name}" (${created.unit})`,
+      });
+      return created;
+    });
+    return NextResponse.json({ product }, { status: 201 });
+  });
 }

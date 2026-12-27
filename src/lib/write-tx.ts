@@ -36,12 +36,13 @@ export async function writeTx<T>(fn: (tx: Tx) => Promise<T>): Promise<T> {
 }
 
 /** Toma el turno de escritura de la base. Debe ser lo primero dentro de la transacción. */
-export async function lockRow(tx: Tx, table: "Product" | "StockMovement" | "DailyInventory" | "User" | "Role", id: string) {
+export async function lockRow(tx: Tx, table: "Product" | "StockMovement" | "DailyInventory" | "User" | "Role" | "Category", id: string) {
   switch (table) {
     case "Product": return tx.$executeRaw`UPDATE "Product" SET "id" = "id" WHERE "id" = ${id}`;
     case "StockMovement": return tx.$executeRaw`UPDATE "StockMovement" SET "id" = "id" WHERE "id" = ${id}`;
     case "DailyInventory": return tx.$executeRaw`UPDATE "DailyInventory" SET "id" = "id" WHERE "id" = ${id}`;
     case "User": return tx.$executeRaw`UPDATE "User" SET "id" = "id" WHERE "id" = ${id}`;
+    case "Category": return tx.$executeRaw`UPDATE "Category" SET "id" = "id" WHERE "id" = ${id}`;
     case "Role": return tx.$executeRaw`UPDATE "Role" SET "id" = "id" WHERE "id" = ${id}`;
   }
 }

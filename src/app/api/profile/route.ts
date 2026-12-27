@@ -5,6 +5,10 @@ import bcrypt from "bcryptjs";
 import { hashPassword, passwordField, passwordProblem } from "@/lib/password";
 import { config } from "@/lib/config";
 import { canAccessInventory } from "@/lib/permissions";
+import { auditInTx } from "@/lib/audit";
+import { HttpError } from "@/lib/http-error";
+import { handleHttpErrors } from "@/lib/route-errors";
+import { lockRow, writeTx } from "@/lib/write-tx";
 import { z } from "zod";
 import { parseBody } from "@/lib/api-body";
 
@@ -43,36 +47,47 @@ export async function PATCH(req: Request) {
     return NextResponse.json({ error: "La contraseña actual es incorrecta" }, { status: 401 });
   }
 
-  const data: Record<string, unknown> = {};
-
-  // Cambio de usuario (opcional).
-  const newUsername = body.newUsername?.trim();
-  if (newUsername && newUsername !== user.username) {
-    if (newUsername.length < 3 || /\s/.test(newUsername)) {
-      return NextResponse.json({ error: "El usuario debe tener mínimo 3 caracteres y sin espacios" }, { status: 400 });
-    }
-    const taken = await prisma.user.findFirst({
-      where: { username: newUsername, id: { not: user.id } },
-      select: { id: true },
-    });
-    if (taken) {
-      return NextResponse.json({ error: "Ese nombre de usuario ya está en uso" }, { status: 409 });
-    }
-    data.username = newUsername;
+  const newUsername = body.newUsername?.trim() || undefined;
+  const changesUsername = newUsername !== undefined && newUsername !== user.username;
+  if (changesUsername && (newUsername.length < 3 || /\s/.test(newUsername))) {
+    return NextResponse.json({ error: "El usuario debe tener mínimo 3 caracteres y sin espacios" }, { status: 400 });
   }
-
-  // Cambio de contraseña (opcional).
   if (body.newPassword) {
     const weak = passwordProblem(body.newPassword);
     if (weak) return NextResponse.json({ error: weak }, { status: 400 });
-    data.passwordHash = await hashPassword(body.newPassword);
   }
-
-  if (Object.keys(data).length === 0) {
+  if (!changesUsername && !body.newPassword) {
     return NextResponse.json({ error: "No hay cambios para guardar" }, { status: 400 });
   }
+  // bcrypt es lento a propósito: se calcula antes de tomar el turno de escritura.
+  const passwordHash = body.newPassword ? await hashPassword(body.newPassword) : undefined;
 
-  await prisma.user.update({ where: { id: user.id }, data });
-
-  return NextResponse.json({ ok: true, username: (data.username as string) ?? user.username });
+  return handleHttpErrors(async () => {
+    const username = await writeTx(async (tx) => {
+      await lockRow(tx, "User", user.id);
+      const current = await tx.user.findUnique({ where: { id: user.id }, select: { passwordHash: true } });
+      if (current?.passwordHash !== user.passwordHash) {
+        throw new HttpError(409, "Tu contraseña cambió mientras guardabas. Inicia sesión de nuevo.");
+      }
+      if (changesUsername) {
+        const taken = await tx.user.findFirst({ where: { username: newUsername, id: { not: user.id } }, select: { id: true } });
+        if (taken) throw new HttpError(409, "Ese nombre de usuario ya está en uso");
+      }
+      const updated = await tx.user.update({
+        where: { id: user.id },
+        data: { ...(changesUsername && { username: newUsername }), ...(passwordHash && { passwordHash }) },
+      });
+      const changes = [
+        ...(changesUsername ? [`usuario "${user.username}" → "${newUsername}"`] : []),
+        ...(passwordHash ? ["contraseña"] : []),
+      ];
+      await auditInTx(tx, {
+        action: "profile.edit", entityType: "User", entityId: user.id,
+        userId: user.id, userName: updated.name ?? updated.username,
+        summary: `Cambió sus propios datos de acceso: ${changes.join(", ")}`,
+      });
+      return updated.username;
+    });
+    return NextResponse.json({ ok: true, username });
+  });
 }
