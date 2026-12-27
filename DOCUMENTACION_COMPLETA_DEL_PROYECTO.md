@@ -518,6 +518,8 @@ Objeto `config` con `authMode`, `brand.{name, logoUrl}` y
 | `/api/daily-inventory` + `/[id]` | GET, POST, PATCH, DELETE | `canDoStockCount` / `canReopenDailyInventory` + flag `dailyInventory` |
 | `/api/alerts` + `/shopping-list` | GET | acceso |
 | `/api/reports` | GET | `canViewReports` |
+| `/api/health` | GET | pública (solo dice si la base responde) |
+| `/api/cron/audit-purge` | GET | secreto `CRON_SECRET` (Vercel Cron) |
 | `/api/inventory-permissions` | GET | rol administrativo (sync con Nómina) |
 | `/api/upload` | POST | subida de imagen (Vercel Blob) |
 | `/api/profile` | GET, PUT | solo standalone |
@@ -898,6 +900,17 @@ Retención de **180 días** (6 meses); ver §21.
   parámetros. Sin esa variable no se borra nada: la tabla crece y el arranque lo avisa.
 - **Trazabilidad de stock:** cada `StockMovement` guarda `userId`/`userName` y, si proviene
   del inventario diario, `dailyInventoryItemId` + `source`.
+
+### 21.0 Salud y monitor externo
+
+`GET /api/health` responde `{"status":"ok"}` (200) si la base contesta en 5 s, o
+`{"status":"error"}` (503) si no. Es pública y no dice nada más. No comprueba Nómina: si solo cae
+Nómina, el inventario sigue funcionando para quien ya entró.
+
+El monitor se configura una vez por cliente, en un servicio externo (UptimeRobot o Better Stack,
+los dos con plan gratuito): tipo HTTP(s), dirección `https://<dominio>/api/health`, cada 5 minutos,
+alerta si el estado no es 200, con aviso al correo o al teléfono de quien responde. Si el servicio
+permite buscar una palabra, exigir `"ok"`.
 
 ### 21.1 Errores con código
 
