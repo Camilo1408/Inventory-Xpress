@@ -27,6 +27,7 @@ const STANDALONE_ONLY = /^(admin\/|profile$)/;
 // Sin sesión a propósito, con el motivo.
 const PUBLIC: Record<string, string> = {
   "auth/[...nextauth]": "es el propio inicio de sesión",
+  "cron/audit-purge": "la llama Vercel con CRON_SECRET (audit-purge.db.test.ts)",
 };
 
 const item = { productId: "prod" };

@@ -20,6 +20,7 @@ export const ENV_KEYS = [
   "NOMINA_SYNC_SECRET",
   "AUTH_COOKIE_DOMAIN",
   "BLOB_READ_WRITE_TOKEN",
+  "CRON_SECRET",
   "APP_TIMEZONE",
   "APP_DAY_START_HOUR",
   "NEXT_PUBLIC_BRAND_NAME",
@@ -107,6 +108,9 @@ export function checkEnv(source: EnvSource, opts: { production: boolean }): EnvR
   }
   if (opts.production && !get("BLOB_READ_WRITE_TOKEN")) {
     warnings.push("BLOB_READ_WRITE_TOKEN falta: no se podrán subir fotos de productos");
+  }
+  if (opts.production && !get("CRON_SECRET")) {
+    warnings.push("CRON_SECRET falta: la purga mensual de la auditoría no se ejecutará");
   }
 
   return { errors, warnings };

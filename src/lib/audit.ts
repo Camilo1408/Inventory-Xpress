@@ -1,7 +1,7 @@
 import type { Prisma } from "@/generated/prisma/client";
 import { prisma } from "./db";
 
-/** Retención de auditoría: 6 meses. Lo más antiguo se purga. */
+/** Retención de auditoría: 6 meses. Lo más antiguo lo borra la tarea mensual `/api/cron/audit-purge`. */
 export const AUDIT_RETENTION_DAYS = 180;
 
 function retentionCutoff(): Date {
@@ -42,22 +42,26 @@ export async function auditInTx(tx: Prisma.TransactionClient, input: AuditInput)
 
 /**
  * Registra un evento de auditoría liviano. Nunca lanza: la auditoría no debe
- * romper la operación principal. Aplica purga probabilística de retención.
+ * romper la operación principal.
  */
 export async function audit(input: AuditInput): Promise<void> {
   try {
     await prisma.auditLog.create({ data: toRow(input) });
-    // Purga liviana (~5% de las escrituras) para mantener la tabla acotada a 6 meses.
-    if (Math.random() < 0.05) {
-      await prisma.auditLog.deleteMany({ where: { createdAt: { lt: retentionCutoff() } } });
-    }
   } catch (e) {
     console.error("audit error", e);
   }
 }
 
-/** Purga determinística de registros con más de 6 meses. Devuelve cuántos eliminó. */
+/** Borra los registros vencidos y deja constancia en la misma transacción. Devuelve cuántos eliminó. */
 export async function purgeOldAudit(): Promise<number> {
-  const res = await prisma.auditLog.deleteMany({ where: { createdAt: { lt: retentionCutoff() } } });
-  return res.count;
+  return prisma.$transaction(async (tx) => {
+    const { count } = await tx.auditLog.deleteMany({ where: { createdAt: { lt: retentionCutoff() } } });
+    if (count > 0) {
+      await auditInTx(tx, {
+        action: "audit.purge", entityType: "AuditLog", userId: "sistema", userName: "Sistema",
+        summary: `Purga programada: ${count} ${count === 1 ? "registro" : "registros"} con más de ${AUDIT_RETENTION_DAYS} días`,
+      });
+    }
+    return count;
+  });
 }

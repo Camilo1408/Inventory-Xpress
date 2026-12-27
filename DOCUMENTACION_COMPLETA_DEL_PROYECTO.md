@@ -285,6 +285,7 @@ Plantilla en `.env.example`. Copiar a `.env` (o `.env.local`) y completar:
 | `NOMINA_APP_URL` | integrated | URL de Nómina Xpress (server-side, redirects de login/logout). |
 | `NEXT_PUBLIC_NOMINA_APP_URL` | integrated | URL de Nómina Xpress (client-side, enlaces). |
 | `BLOB_READ_WRITE_TOKEN` | opcional | Token de Vercel Blob (subida de imágenes). |
+| `CRON_SECRET` | producción | Protege la purga mensual de la auditoría. |
 | `AUTH_COOKIE_DOMAIN` | integrated/prod | Dominio de la cookie de sesión compartida con Nómina (ej. `.cucinadeifiori.com`). Lo lee `src/lib/auth.config.ts`. |
 | `APP_TIMEZONE` | opcional | Zona horaria IANA del negocio para el cálculo de la jornada (def. `America/Bogota`). |
 | `APP_DAY_START_HOUR` | opcional | Hora (0–12) a la que empieza la jornada operativa (def. `6`). Lo registrado antes de esa hora cuenta en la jornada de la noche anterior. |
@@ -892,8 +893,9 @@ Retención de **180 días** (6 meses); ver §21.
   `category.permissions.autocreate`, `access.denied`.
 - Cada registro guarda acción, tipo/ID de entidad, categoría, usuario, resumen legible y
   resultado (`success`/`denied`).
-- **Retención 6 meses (180 días)**, con purga probabilística (~5% de las escrituras) y purga
-  determinística al abrir el panel de auditoría.
+- **Retención 6 meses (180 días)**: la tarea `/api/cron/audit-purge` (`vercel.json`) borra lo
+  vencido el día 1 de cada mes y deja un registro `audit.purge`. Exige `CRON_SECRET` y no acepta
+  parámetros. Sin esa variable no se borra nada: la tabla crece y el arranque lo avisa.
 - **Trazabilidad de stock:** cada `StockMovement` guarda `userId`/`userName` y, si proviene
   del inventario diario, `dailyInventoryItemId` + `source`.
 

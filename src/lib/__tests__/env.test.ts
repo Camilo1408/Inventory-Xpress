@@ -10,6 +10,7 @@ const standalone = {
   NEXTAUTH_SECRET: "s".repeat(32),
   TURSO_DATABASE_URL: "file:./x.db",
   BLOB_READ_WRITE_TOKEN: "t",
+  CRON_SECRET: "c",
 };
 const integrated = {
   ...standalone,

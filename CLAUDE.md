@@ -189,6 +189,7 @@ cifrada con `NEXTAUTH_SECRET` y `SESSION_CHECK_SALT`, que debe ser idéntica en 
 | `NOMINA_APP_URL` | URL de Nomina Xpress (server-side: redirects y verificación de sesión) |
 | `NEXT_PUBLIC_NOMINA_APP_URL` | URL de Nomina Xpress (client-side, para links) |
 | `BLOB_READ_WRITE_TOKEN` | Token Vercel Blob (server-only) |
+| `CRON_SECRET` | Protege la purga mensual de auditoría (`/api/cron/audit-purge`) |
 
 El servidor las valida al arrancar (`src/lib/env.ts`). Una variable nueva se agrega a `ENV_KEYS`
 y a `.env.example`; `env.test.ts` lo exige.

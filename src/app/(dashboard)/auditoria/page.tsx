@@ -4,7 +4,6 @@ import { redirect } from "next/navigation";
 import { Prisma } from "@/generated/prisma";
 import { Badge } from "@/components/ui/badge";
 import { canViewAudit } from "@/lib/permissions";
-import { purgeOldAudit } from "@/lib/audit";
 import { formatDate, parsePage } from "@/lib/utils";
 import { businessRangeFilter, isBusinessDate } from "@/lib/dates";
 import { AuditFilters } from "./audit-filters";
@@ -34,6 +33,7 @@ const ACTION_LABEL: Record<string, string> = {
   "category.edit": "Categoría editada",
   "category.delete": "Categoría eliminada",
   "profile.edit": "Datos de acceso propios",
+  "audit.purge": "Purga de auditoría",
 };
 
 const ACTION_BADGE: Record<string, string> = {
@@ -72,9 +72,6 @@ export default async function AuditoriaPage({
 }) {
   const session = await requirePageSession();
   if (!canViewAudit(session.user)) redirect("/");
-
-  // Mantener la tabla acotada a 6 meses en cada visita al panel.
-  await purgeOldAudit().catch(() => 0);
 
   const sp = await searchParams;
   const page = parsePage(sp.page);

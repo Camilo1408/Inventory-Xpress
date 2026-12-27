@@ -1,6 +1,6 @@
 import "@/test/db"; // primero
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { audit, purgeOldAudit, AUDIT_RETENTION_DAYS } from "@/lib/audit";
+import { audit } from "@/lib/audit";
 import { prisma } from "@/lib/db";
 import { getNumericAlertProducts } from "@/lib/alert-data";
 import { buildPermissionRegistry, notifyNominaCategoryCreated } from "@/lib/permission-registry";
@@ -64,18 +64,6 @@ describe("aviso a Nómina", () => {
 });
 
 describe("auditoría", () => {
-  const row = (createdAt: Date) =>
-    prisma.auditLog.create({ data: { action: "x", entityType: "x", userId: "u", userName: "u", summary: "x", createdAt } });
-  const DAY = 86_400_000;
-  beforeEach(() => prisma.auditLog.deleteMany());
-
-  it("la purga borra solo lo que pasa de la retención", async () => {
-    await row(new Date(Date.now() - (AUDIT_RETENTION_DAYS + 1) * DAY));
-    const recent = await row(new Date(Date.now() - (AUDIT_RETENTION_DAYS - 1) * DAY));
-    expect(await purgeOldAudit()).toBe(1);
-    expect((await prisma.auditLog.findMany()).map((r) => r.id)).toEqual([recent.id]);
-  });
-
   it("[NEG] si no se puede escribir, `audit` lo deja en el log y no lanza", async () => {
     const log = vi.spyOn(console, "error").mockImplementation(() => {});
     vi.spyOn(prisma.auditLog, "create").mockRejectedValueOnce(new Error("sin base") as never);
