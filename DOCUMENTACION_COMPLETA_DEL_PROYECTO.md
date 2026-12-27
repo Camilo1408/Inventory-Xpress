@@ -391,6 +391,7 @@ Motor: **SQLite** en local, **Turso (libSQL)** en producción, vía el adapter
 | **DailyInventoryItem** | Ítem de una jornada: `initialCount`, `finalCount` (Float, admiten fracciones), `unregisteredEntry`/`unregisteredExit` (+ motivo/hora), snapshot de botella y `shotsCopeo`. Único por `(dailyInventoryId, productId)`. |
 | **AuditLog** | Bitácora liviana: `action`, `entityType`, `entityId`, `categoryId`/`categoryName`, `userId`/`userName`, `summary`, `result` (`success`/`denied`). Retención 6 meses. |
 | **User** *(solo standalone)* | Cuenta de acceso: `username` único, `passwordHash`, `role`, `customRoleId`, overrides `permsGrant`/`permsRevoke`, `active`. |
+| **LoginThrottle** *(solo standalone)* | Intentos fallidos de inicio de sesión por usuario e IP: contador y bloqueo vigente. Sin la tabla, el login funciona sin límite y deja un error en el log. |
 | **Role** *(solo standalone)* | Rol personalizado: `name`, `slug` único, `permissions` (JSON `string[]`), `active`. |
 
 ### 12.2 Relaciones clave
@@ -420,13 +421,16 @@ Role     1─N User              (customRole; solo standalone)
 - **Producción / alta de cliente:** `scripts/provision-client.mjs` genera el SQL con
   `prisma migrate diff --from-empty` y lo aplica con `scripts/apply-turso-sql.mjs`, luego
   corre el seed inicial.
+- **Clientes ya en marcha:** scripts idempotentes `prisma/turso-migrate-*.mjs`, siempre **antes**
+  de desplegar el código que los necesita. Cada uno documenta su reversa en la cabecera.
+  `turso-migrate-login-throttle.mjs` crea `LoginThrottle` (solo hace falta en standalone).
 
 ## 13. Módulos principales
 
 ### 13.1 Autenticación (`src/lib/auth.ts`, `auth.config.ts`, `proxy.ts`)
 
 `auth.config.ts` es la configuración *edge-safe* (solo callbacks JWT). `auth.ts` añade en
-standalone el provider `Credentials` (bcrypt) y **re-resuelve los permisos desde la BD en
+standalone el provider `Credentials` (`login.ts`: límite de intentos y bcrypt) y **re-resuelve los permisos desde la BD en
 cada request**, de modo que un cambio de rol/overrides aplica **sin re-login**. En
 integrated, los permisos llegan firmados en el JWT de Nómina.
 
@@ -635,6 +639,8 @@ permisos; además tiene *fallback* por rol en las categorías del inventario dia
 
 ### 16.1 Inicio de sesión
 - **Standalone:** `/login` → provider `Credentials` (bcrypt) → JWT con permisos resueltos.
+  Tras 5 fallos seguidos con el mismo usuario e IP (20 por usuario desde cualquier IP) el acceso
+  se bloquea 15, 30 y luego 60 minutos. Un administrador lo libera en **Usuarios → Desbloquear**.
 - **Integrated:** sin login propio; el middleware valida el JWT de Nómina. Sin sesión →
   redirige a `NOMINA_APP_URL/login`. Los cambios de permisos requieren **re-login**.
 
@@ -776,7 +782,11 @@ Retención de **180 días** (6 meses); ver §21.
 
 1. **`NEXTAUTH_SECRET`** idéntico al de Nómina Xpress en modo integrated, y único por cliente
    en standalone (reutilizarlo rompería el aislamiento de sesiones).
-2. **Contraseñas** hasheadas con bcrypt (coste 12) en standalone.
+2. **Contraseñas** (standalone) hasheadas con bcrypt (coste 12) y de 10 caracteres como mínimo
+   (`password.ts`); las anteriores más cortas siguen entrando hasta que se cambien. El login
+   compara con bcrypt aunque el usuario no exista, para no revelarlo por el tiempo de respuesta,
+   y el intento se cuenta **antes** de comparar, para que una ráfaga no evada el límite
+   (`login-throttle.ts`). Cambiar la contraseña cierra las sesiones abiertas de ese usuario.
 3. **Verificación de permisos en cada API route** (el middleware no cubre `/api`).
 4. **Aislamiento por cliente:** base de datos, proyecto y secretos independientes; no hay
    datos compartidos entre clientes.

@@ -3,7 +3,8 @@ import { auth } from "@/lib/auth";
 import { prisma } from "@/lib/db";
 import { canManageUsers } from "@/lib/permissions";
 import { isBaseRole, sanitizePermissionKeys } from "@/lib/roles";
-import bcrypt from "bcryptjs";
+import { hashPassword, passwordField, passwordProblem } from "@/lib/password";
+import { clearLoginLock } from "@/lib/login-throttle";
 import { config } from "@/lib/config";
 import { z } from "zod";
 import { parseBody } from "@/lib/api-body";
@@ -15,7 +16,7 @@ const updateUserSchema = z.object({
   customRoleId: z.string().nullish(),
   permsGrant: z.unknown().optional(),
   permsRevoke: z.unknown().optional(),
-  password: z.string().nullish(),
+  password: passwordField,
 });
 
 function isStandalone() {
@@ -35,6 +36,8 @@ export async function PATCH(req: Request, { params }: { params: Promise<{ id: st
   const parsed = await parseBody(req, updateUserSchema);
   if (!parsed.ok) return parsed.response;
   const body = parsed.data;
+  const weak = body.password ? passwordProblem(body.password) : null;
+  if (weak) return NextResponse.json({ error: weak }, { status: 400 });
 
   // Salvaguarda: no permitir que el último SUPERADMIN activo pierda el rol o se desactive.
   if (body.role !== undefined || body.active === false) {
@@ -64,13 +67,16 @@ export async function PATCH(req: Request, { params }: { params: Promise<{ id: st
   }
   if (body.permsGrant  !== undefined) data.permsGrant  = JSON.stringify(sanitizePermissionKeys(body.permsGrant));
   if (body.permsRevoke !== undefined) data.permsRevoke = JSON.stringify(sanitizePermissionKeys(body.permsRevoke));
-  if (body.password) data.passwordHash = await bcrypt.hash(body.password, 12);
+  if (body.password) data.passwordHash = await hashPassword(body.password);
 
   const user = await prisma.user.update({
     where: { id },
     data,
     select: { id: true, username: true, name: true, role: true, active: true },
   });
+
+  // Clave restablecida: el usuario puede entrar ya, sin esperar a que venza un bloqueo.
+  if (body.password) await clearLoginLock(user.username);
 
   return NextResponse.json({ user });
 }

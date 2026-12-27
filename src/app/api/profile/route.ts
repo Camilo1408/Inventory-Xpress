@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { auth } from "@/lib/auth";
 import { prisma } from "@/lib/db";
 import bcrypt from "bcryptjs";
+import { hashPassword, passwordField, passwordProblem } from "@/lib/password";
 import { config } from "@/lib/config";
 import { z } from "zod";
 import { parseBody } from "@/lib/api-body";
@@ -9,7 +10,7 @@ import { parseBody } from "@/lib/api-body";
 const profileSchema = z.object({
   currentPassword: z.string().nullish(),
   newUsername: z.string().nullish(),
-  newPassword: z.string().nullish(),
+  newPassword: passwordField,
 });
 
 function isStandalone() {
@@ -60,10 +61,9 @@ export async function PATCH(req: Request) {
 
   // Cambio de contraseña (opcional).
   if (body.newPassword) {
-    if (body.newPassword.length < 6) {
-      return NextResponse.json({ error: "La nueva contraseña debe tener mínimo 6 caracteres" }, { status: 400 });
-    }
-    data.passwordHash = await bcrypt.hash(body.newPassword, 12);
+    const weak = passwordProblem(body.newPassword);
+    if (weak) return NextResponse.json({ error: weak }, { status: 400 });
+    data.passwordHash = await hashPassword(body.newPassword);
   }
 
   if (Object.keys(data).length === 0) {

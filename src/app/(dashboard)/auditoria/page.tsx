@@ -20,6 +20,8 @@ const ACTION_LABEL: Record<string, string> = {
   "category.create": "Categoría creada",
   "category.permissions.autocreate": "Permisos auto-creados",
   "access.denied": "Acceso denegado",
+  "auth.login_failed": "Inicio de sesión fallido",
+  "auth.unlock": "Inicio de sesión desbloqueado",
 };
 
 const ACTION_BADGE: Record<string, string> = {
@@ -34,6 +36,8 @@ const ACTION_BADGE: Record<string, string> = {
   "category.create": "bg-violet-100 text-violet-700 border-0",
   "category.permissions.autocreate": "bg-violet-100 text-violet-700 border-0",
   "access.denied": "bg-red-100 text-red-700 border-0",
+  "auth.login_failed": "bg-red-100 text-red-700 border-0",
+  "auth.unlock": "bg-amber-100 text-amber-700 border-0",
 };
 
 export default async function AuditoriaPage({

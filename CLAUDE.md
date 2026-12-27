@@ -133,6 +133,11 @@ standalone los permisos efectivos se resuelven en `src/lib/roles.ts`
 (`resolveUserPermissions`: rol base ∪ rol personalizado ∪ grant − revoke); en modo
 integrated llegan firmados en el JWT de Nómina Xpress.
 
+**Login standalone** (`src/lib/login.ts`): límite de intentos en `LoginThrottle`
+(`login-throttle.ts`), contado **antes** de comparar la clave, y bcrypt siempre. Toda clave nueva
+pasa por `password.ts` (mínimo 10 caracteres). El JWT lleva una huella de la clave: cambiarla
+cierra las sesiones de ese usuario.
+
 **Verificación de sesión contra Nómina (modo integrated, I-H1b).** El callback `jwt()` de
 `auth.config.ts` llama `applyNominaSession()` (`src/lib/session-check.ts`): pregunta a
 `${NOMINA_APP_URL}/api/inventory-permissions/session` si la sesión sigue vigente y por los

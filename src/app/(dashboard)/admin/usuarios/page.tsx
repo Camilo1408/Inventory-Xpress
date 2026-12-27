@@ -3,6 +3,7 @@ import { prisma } from "@/lib/db";
 import { redirect } from "next/navigation";
 import { canManageUsers } from "@/lib/permissions";
 import { config } from "@/lib/config";
+import { isUsernameLocked, lockedUsernames } from "@/lib/login-throttle";
 import {
   PERMISSION_CATALOG,
   BASE_ROLES,
@@ -19,7 +20,7 @@ export default async function UsuariosPage() {
   if (!config.features.userManagement) redirect("/");
   if (!canManageUsers(session.user)) redirect("/");
 
-  const [users, roles] = await Promise.all([
+  const [users, roles, locked] = await Promise.all([
     prisma.user.findMany({
       orderBy: { createdAt: "asc" },
       select: {
@@ -33,6 +34,7 @@ export default async function UsuariosPage() {
       orderBy: { name: "asc" },
       select: { id: true, name: true, permissions: true },
     }),
+    lockedUsernames(),
   ]);
 
   const usersData = users.map((u) => ({
@@ -41,6 +43,7 @@ export default async function UsuariosPage() {
     name: u.name,
     role: u.role,
     active: u.active,
+    locked: isUsernameLocked(locked, u.username),
     customRoleId: u.customRoleId,
     customRoleName: u.customRole?.name ?? null,
     permsGrant: parsePermissionsJson(u.permsGrant),

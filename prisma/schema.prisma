@@ -179,3 +179,16 @@ model Role {
   updatedAt   DateTime @updatedAt
   users       User[]
 }
+
+// Contadores de intentos fallidos de inicio de sesión (solo modo standalone). Ver
+// src/lib/login-throttle.ts. Clave: "u:<usuario>" o "u:<usuario>|ip:<ip>".
+model LoginThrottle {
+  key           String    @id
+  failures      Int       @default(0)
+  windowStart   DateTime
+  lockedUntil   DateTime?
+  lockCount     Int       @default(0)
+  lastFailureAt DateTime
+
+  @@index([lastFailureAt])
+}

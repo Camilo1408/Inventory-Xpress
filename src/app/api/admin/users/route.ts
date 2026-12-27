@@ -3,14 +3,14 @@ import { auth } from "@/lib/auth";
 import { prisma } from "@/lib/db";
 import { canManageUsers } from "@/lib/permissions";
 import { isBaseRole, sanitizePermissionKeys } from "@/lib/roles";
-import bcrypt from "bcryptjs";
+import { hashPassword, passwordField, passwordProblem } from "@/lib/password";
 import { config } from "@/lib/config";
 import { z } from "zod";
 import { parseBody } from "@/lib/api-body";
 
 const createUserSchema = z.object({
   username: z.string().nullish(),
-  password: z.string().nullish(),
+  password: passwordField,
   name: z.string().nullish(),
   role: z.string().nullish(),
   customRoleId: z.string().nullish(),
@@ -58,11 +58,13 @@ export async function POST(req: Request) {
   if (!body.username?.trim() || !body.password) {
     return NextResponse.json({ error: "Usuario y contraseña son requeridos" }, { status: 400 });
   }
+  const weak = passwordProblem(body.password);
+  if (weak) return NextResponse.json({ error: weak }, { status: 400 });
 
   const role = isBaseRole(body.role) ? body.role : "EMPLOYEE";
   const customRoleId = await resolveCustomRoleId(body.customRoleId);
 
-  const passwordHash = await bcrypt.hash(body.password, 12);
+  const passwordHash = await hashPassword(body.password);
   const user = await prisma.user.create({
     data: {
       username: body.username.trim(),

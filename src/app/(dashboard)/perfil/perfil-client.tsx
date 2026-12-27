@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { useRouter } from "next/navigation";
+import { signOut } from "next-auth/react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -76,6 +77,11 @@ export function PerfilClient({ username, name, role }: Props) {
     setLoading(false);
     const data = await res.json().catch(() => null) as { error?: string } | null;
     if (res.ok) {
+      // Cambiar la clave cierra todas las sesiones abiertas con la anterior, incluida esta.
+      if (newPassword) {
+        await signOut({ callbackUrl: "/login" });
+        return;
+      }
       toast.success("Cambios guardados");
       setCurrentPassword("");
       setNewUsername("");
@@ -122,7 +128,7 @@ export function PerfilClient({ username, name, role }: Props) {
         <div className="space-y-1.5">
           <Label>Nueva contraseña</Label>
           <PasswordInput value={newPassword} onChange={setNewPassword} placeholder="Dejar vacío para no cambiar" />
-          <p className="text-xs text-slate-400">Mínimo 6 caracteres si la cambias.</p>
+          <p className="text-xs text-slate-400">Mínimo 10 caracteres. Al cambiarla tendrás que iniciar sesión de nuevo en todos tus dispositivos.</p>
         </div>
 
         <Button type="submit" className="w-full bg-blue-600 hover:bg-blue-700" disabled={loading}>

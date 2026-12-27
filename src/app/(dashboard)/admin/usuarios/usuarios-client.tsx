@@ -2,7 +2,7 @@
 
 import { useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
-import { Plus, UserCheck, UserX, Pencil, KeyRound } from "lucide-react";
+import { Plus, UserCheck, UserX, Pencil, KeyRound, LockOpen } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -15,7 +15,7 @@ interface PermissionDef { key: string; label: string; description: string; group
 interface RoleData { id: string; name: string; permissions: string[]; }
 interface BaseRoleInfo { role: string; label: string; permissions: string[]; }
 interface UserData {
-  id: string; username: string; name: string | null; role: string; active: boolean;
+  id: string; username: string; name: string | null; role: string; active: boolean; locked: boolean;
   customRoleId: string | null; customRoleName: string | null;
   permsGrant: string[]; permsRevoke: string[];
 }
@@ -158,6 +158,17 @@ export function UsuariosClient({ users, roles, baseRoles, catalog }: Props) {
     }
   }
 
+  async function handleUnlock(u: UserData) {
+    const res = await fetch(`/api/admin/users/${u.id}/unlock`, { method: "POST" });
+    if (res.ok) {
+      toast.success("Usuario desbloqueado: ya puede iniciar sesión");
+      router.refresh();
+    } else {
+      const data = await res.json().catch(() => null) as { error?: string } | null;
+      toast.error(data?.error ?? "Error al desbloquear");
+    }
+  }
+
   return (
     <div>
       <div className="flex justify-end mb-4">
@@ -186,11 +197,17 @@ export function UsuariosClient({ users, roles, baseRoles, catalog }: Props) {
                   {baseRoleLabel[u.role] ?? u.role}
                 </Badge>
                 {u.customRoleName && <span className="text-xs text-slate-500">{u.customRoleName}</span>}
+                {u.locked && <Badge className="bg-amber-100 text-amber-700 border-0">Bloqueado por intentos</Badge>}
                 {u.role !== "SUPERADMIN" && overrides > 0 && (
                   <span className="text-xs text-slate-400">{overrides} overrides</span>
                 )}
               </div>
               <div className="flex items-center justify-end gap-1 mt-2 border-t border-slate-100 pt-2">
+                {u.locked && (
+                  <Button size="sm" variant="ghost" title="Desbloquear inicio de sesión" onClick={() => handleUnlock(u)}>
+                    <LockOpen className="w-4 h-4 text-amber-500" />
+                  </Button>
+                )}
                 <Button size="sm" variant="ghost" title="Editar" onClick={() => openEdit(u)}>
                   <Pencil className="w-4 h-4 text-slate-400" />
                 </Button>
@@ -240,9 +257,17 @@ export function UsuariosClient({ users, roles, baseRoles, catalog }: Props) {
                     <Badge className={u.active ? "bg-emerald-100 text-emerald-700 border-0" : "bg-red-100 text-red-700 border-0"}>
                       {u.active ? "Activo" : "Inactivo"}
                     </Badge>
+                    {u.locked && (
+                      <Badge className="bg-amber-100 text-amber-700 border-0 ml-1">Bloqueado</Badge>
+                    )}
                   </td>
                   <td className="px-4 py-3">
                     <div className="flex items-center justify-end gap-1">
+                      {u.locked && (
+                        <Button size="sm" variant="ghost" title="Desbloquear inicio de sesión" onClick={() => handleUnlock(u)}>
+                          <LockOpen className="w-3.5 h-3.5 text-amber-500" />
+                        </Button>
+                      )}
                       <Button size="sm" variant="ghost" title="Editar" onClick={() => openEdit(u)}>
                         <Pencil className="w-3.5 h-3.5 text-slate-400" />
                       </Button>
@@ -286,7 +311,8 @@ export function UsuariosClient({ users, roles, baseRoles, catalog }: Props) {
                 <KeyRound className="w-3.5 h-3.5 text-slate-400" />
                 {mode === "create" ? "Contraseña temporal *" : "Nueva contraseña (dejar vacío para no cambiar)"}
               </Label>
-              <Input value={password} onChange={(e) => setPassword(e.target.value)} type="password" placeholder="••••••••" />
+              <Input value={password} onChange={(e) => setPassword(e.target.value)} type="password" autoComplete="new-password" placeholder="••••••••" />
+              <p className="text-xs text-slate-400">Mínimo 10 caracteres.</p>
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
