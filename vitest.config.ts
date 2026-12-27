@@ -19,9 +19,9 @@ export default defineConfig({
       // Umbral de no retroceso: el CI falla si la cobertura baja. Meta: 80 % en src/lib y
       // 70 % en las rutas. Estos números se suben cuando la cobertura suba, nunca se bajan.
       thresholds: {
-        lines: 58,
-        "src/lib/**": { lines: 64 },
-        "src/app/api/**": { lines: 57 },
+        lines: 94,
+        "src/lib/**": { lines: 92, branches: 86 },
+        "src/app/api/**": { lines: 95, branches: 80 },
       },
     },
   },
