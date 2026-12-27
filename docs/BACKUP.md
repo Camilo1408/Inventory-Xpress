@@ -24,7 +24,7 @@ Run workflow**).
       contra los esperados (embebidos en el dump). Si no cuadra, falla.
    3. Lo cifra con GPG / AES-256 usando `BACKUP_GPG_PASSPHRASE`.
    4. Borra el `.sql` en claro.
-3. Sube todos los `.gpg` como un artefacto con retención de **180 días (~6 meses)**.
+3. Sube todos los `.gpg` como un artefacto con retención de hasta **90 días**.
 4. Si **cualquier** paso falla (dump, prueba o cifrado), el job `notify-failure`
    abre un **issue de GitHub** con el detalle.
 
@@ -48,15 +48,13 @@ coincidir con el `slug` de `clients/registry.json`:
 > Los tokens quedan enmascarados en los logs (`::add-mask::`). Nunca se
 > hardcodean: los scripts los leen solo de variables de entorno.
 
-## ⚠️ Requisito para que la retención llegue a 180 días
+## Cuánto duran y cuánto se puede perder
 
-GitHub **limita** la retención de artefactos al máximo del repositorio (por
-defecto **90 días**). Como el repo es **privado**, se puede subir hasta 400 días.
-Para obtener los 180:
-
-**GitHub → Settings → Actions → General → Artifact and log retention** → subir a
-**≥ 180 días** y guardar. Sin esto, `retention-days: 180` se recorta al máximo del
-repo (el workflow no falla, pero solo retiene lo que el repo permita).
+- **90 días.** El workflow pide 180, pero GitHub no guarda artefactos más de 90 días en un
+  repositorio público. Para conservar uno más tiempo, descárgalo.
+- **Hasta 7 días de datos.** El backup es semanal: al restaurar se pierde lo registrado desde el
+  domingo. Turso guarda además su propio historial (Point-in-Time Recovery), cuyo alcance depende
+  del plan contratado; en un incidente, revisar primero ahí.
 
 ## Genera la passphrase GPG
 
@@ -117,6 +115,36 @@ RESTORE_URL="file:./verify.db" RESTORE_CONFIRM=si \
 ```
 
 El header del dump (`-- Tabla: X (N filas)`) indica los conteos esperados por tabla.
+
+---
+
+## Simulacro de restauración
+
+Comprueba que un backup sirve sin tocar ninguna base remota. Hacerlo dos veces al año y antes de un
+cambio grande. En PowerShell, desde la raíz del repositorio:
+
+1. Descargar el artefacto del último domingo y dejar el `.gpg` del cliente en la carpeta.
+2. Descifrarlo. Sin `--passphrase`, GPG pide la clave y no queda en el historial:
+
+   ```powershell
+   gpg --output backup.sql --decrypt backup-cucina-dei-fiori-YYYY-MM-DD.sql.gpg
+   ```
+
+3. Correr el simulacro:
+
+   ```powershell
+   node scripts/restore-drill.mjs backup.sql
+   ```
+
+   Restaura en un archivo temporal, compara las filas de cada tabla, muestra la hora del último
+   movimiento y concilia el stock. Debe terminar en "El backup sirve". Con `--conservar` deja la
+   copia en `restaurada.db` para abrirla con la aplicación.
+
+4. Borrar los datos sin cifrar:
+
+   ```powershell
+   Remove-Item backup.sql
+   ```
 
 ---
 

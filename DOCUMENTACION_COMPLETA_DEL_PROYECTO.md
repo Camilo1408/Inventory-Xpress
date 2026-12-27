@@ -938,20 +938,17 @@ En las pantallas Next escribe además su propia línea con el error original; Pr
 
 ## 22. Despliegue y producción
 
-Ver `docs/runbooks/releases-y-multicliente.md` (fuente de verdad, incluye el estado al día
-de hoy). Resumen del **modelo destino**:
+Ver `docs/runbooks/releases-y-multicliente.md` (fuente de verdad). Resumen:
 
-- **Un solo código base (`main`) y una rama puntero por cliente.** `main` despliega
-  automáticamente **solo** al demo (`inventory-xpress-demo`). Cada cliente tendrá una rama
-  `client/<slug>` sin código propio, que solo avanza por fast-forward desde `main`
-  (`node scripts/promote-client.mjs <slug> --si`); su proyecto Vercel tendrá esa rama como
-  Production Branch. Regla de oro: ningún cambio debe llegar a un cliente sin pasar antes por
-  demo y sin una promoción explícita. `scripts/check-client-branches.mjs` verifica en CI que
-  ninguna rama de cliente haya divergido. **Este modelo todavía no está en vigor para
-  Cucina dei Fiori**: falta ejecutar el cutover manual (crear `client/cucina-dei-fiori` y
-  repuntar la Production Branch de `inventory-xpress-fiori`), así que hoy cada merge a
-  `main` sigue desplegando directo a su producción. Antes de asumir aislamiento entre
-  clientes, confirma el estado real en el runbook.
+- **Un solo código base (`main`) y una rama puntero por cliente.** `main` despliega solo al demo
+  (`inventory-xpress-demo`). Cada cliente despliega desde su rama `client/<slug>`, sin código
+  propio, que solo avanza por fast-forward desde `main`
+  (`node scripts/promote-client.mjs <slug> --si`). Ningún cambio llega a un cliente sin pasar por
+  demo y sin una promoción explícita. `scripts/check-client-branches.mjs` comprueba en el CI que
+  ninguna rama de cliente haya divergido.
+- **Migraciones:** workflow manual `migrate-db.yml`, un cliente a la vez, con respaldo previo y
+  aprobación. Va antes que el código. Pasos en el runbook.
+- **Incidentes:** `docs/INCIDENTES.md`.
 - **Feature flags por cliente:** `NEXT_PUBLIC_FEATURE_COCKTAILS` y
   `NEXT_PUBLIC_FEATURE_DAILY_INV` OFF por defecto; cada proyecto Vercel los enciende si
   aplica. Cambiarlos requiere rebuild.
@@ -959,7 +956,7 @@ de hoy). Resumen del **modelo destino**:
   vars, CNAME/DNS, `clients/registry.json`, secret `TURSO_TOKEN_<SLUG>`).
 - **Backups** (ver `docs/BACKUP.md`): workflow `backup-db.yml` semanal (domingo 03:00 UTC),
   dump SQL cifrado con GPG/AES-256 por cliente, prueba de integridad automática, retención
-  180 días, alerta por issue de GitHub ante cualquier fallo. Secrets: `DB_TARGETS` y
+  de 90 días (el máximo de GitHub en un repositorio público), alerta por issue de GitHub ante cualquier fallo. Secrets: `DB_TARGETS` y
   `BACKUP_GPG_PASSPHRASE`.
 
 ## 23. Mantenimiento
@@ -970,8 +967,8 @@ de hoy). Resumen del **modelo destino**:
   registrarlas/asignarlas en Nómina (ver `docs/NOMINA-SYNC-PERMISOS-CATEGORIAS.md`) y los
   usuarios deben re-loguear.
 - La **passphrase de backups** es irrecuperable si se pierde: guárdela en un gestor de
-  contraseñas. La retención real depende del ajuste del repositorio (Settings → Actions →
-  Artifact and log retention ≥ 180 días).
+  contraseñas. Dos veces al año, y antes de un cambio grande, haga el
+  simulacro de restauración (`docs/BACKUP.md`).
 - **Lint/tipos:** `pnpm lint` y `pnpm build` (que corre `scripts/verify-client-flags.mjs` +
   `prisma generate` + `next build`; el primer paso falla el build si es una rama de cliente
   y sus feature flags no coinciden con `clients/registry.json`).
