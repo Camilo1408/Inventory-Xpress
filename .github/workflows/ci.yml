@@ -5,8 +5,8 @@
 name: CI
 
 on:
+  # Sin filtro de rama: también corre en los PR encadenados (los que se basan en otro PR).
   pull_request:
-    branches: [main]
   push:
     branches: [main]
   workflow_dispatch:
@@ -55,8 +55,9 @@ jobs:
       - name: Lint (ESLint, 0 errores)
         run: pnpm exec eslint .
 
-      - name: Pruebas (Vitest)
-        run: pnpm test
+      # Falla si la cobertura de líneas baja del umbral de vitest.config.ts.
+      - name: Pruebas con cobertura (Vitest)
+        run: pnpm test:coverage
 
       - name: Build de producción
         run: pnpm build
