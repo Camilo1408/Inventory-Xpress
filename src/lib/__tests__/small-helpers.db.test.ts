@@ -1,5 +1,5 @@
 import "@/test/db"; // primero
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { audit } from "@/lib/audit";
 import { prisma } from "@/lib/db";
 import { getNumericAlertProducts } from "@/lib/alert-data";

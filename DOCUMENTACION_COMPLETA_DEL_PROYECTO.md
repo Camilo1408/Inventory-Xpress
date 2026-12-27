@@ -899,6 +899,16 @@ Retención de **180 días** (6 meses); ver §21.
 - **Trazabilidad de stock:** cada `StockMovement` guarda `userId`/`userName` y, si proviene
   del inventario diario, `dailyInventoryItemId` + `source`.
 
+### 21.1 Errores con código
+
+Un error inesperado muestra a la persona un código. En la API lo genera `apiRoute` (8 caracteres,
+en `error` y `errorId` de la respuesta 500); en las pantallas es el `digest` de Next. Para
+investigarlo, buscar ese código en Vercel → proyecto → Logs: la línea trae la ruta, el tipo de
+error y dónde ocurrió. De los errores de la base no se guarda el mensaje, porque incluye los datos
+enviados; en los demás se ocultan credenciales, correos y textos entre comillas.
+En las pantallas Next escribe además su propia línea con el error original; Prisma usa
+`errorFormat: "minimal"` para que esa línea no incluya los valores de la consulta.
+
 ## 22. Despliegue y producción
 
 Ver `docs/runbooks/releases-y-multicliente.md` (fuente de verdad, incluye el estado al día

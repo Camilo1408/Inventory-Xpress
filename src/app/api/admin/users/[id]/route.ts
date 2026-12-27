@@ -11,6 +11,7 @@ import { HttpError } from "@/lib/http-error";
 import { lockRow, writeTx, type Tx } from "@/lib/write-tx";
 import { z } from "zod";
 import { parseBody } from "@/lib/api-body";
+import { apiRoute } from "@/lib/route-errors";
 
 const updateUserSchema = z.object({
   name: z.string().optional(),
@@ -26,7 +27,7 @@ function isStandalone() {
   return config.features.userManagement;
 }
 
-export async function PATCH(req: Request, { params }: { params: Promise<{ id: string }> }) {
+async function handlePatch(req: Request, { params }: { params: Promise<{ id: string }> }) {
   if (!isStandalone()) return NextResponse.json({ error: "No disponible" }, { status: 404 });
 
   const session = await auth();
@@ -124,7 +125,7 @@ async function requireActiveSuperadmin(tx: Tx, before: { role: string; active: b
   }
 }
 
-export async function DELETE(_req: Request, { params }: { params: Promise<{ id: string }> }) {
+async function handleDelete(_req: Request, { params }: { params: Promise<{ id: string }> }) {
   if (!isStandalone()) return NextResponse.json({ error: "No disponible" }, { status: 404 });
 
   const session = await auth();
@@ -155,3 +156,6 @@ export async function DELETE(_req: Request, { params }: { params: Promise<{ id: 
     throw err;
   }
 }
+
+export const PATCH = apiRoute(handlePatch);
+export const DELETE = apiRoute(handleDelete);

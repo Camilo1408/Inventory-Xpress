@@ -10,6 +10,7 @@ import { grantError } from "@/lib/delegation";
 import { isPrismaError } from "@/lib/http-error";
 import { z } from "zod";
 import { parseBody } from "@/lib/api-body";
+import { apiRoute } from "@/lib/route-errors";
 
 const createUserSchema = z.object({
   username: z.string().nullish(),
@@ -25,7 +26,7 @@ function isStandalone() {
   return config.features.userManagement;
 }
 
-export async function GET() {
+async function handleGet() {
   if (!isStandalone()) return NextResponse.json({ error: "No disponible" }, { status: 404 });
 
   const session = await auth();
@@ -46,7 +47,7 @@ export async function GET() {
   return NextResponse.json({ users });
 }
 
-export async function POST(req: Request) {
+async function handlePost(req: Request) {
   if (!isStandalone()) return NextResponse.json({ error: "No disponible" }, { status: 404 });
 
   const session = await auth();
@@ -96,3 +97,6 @@ export async function POST(req: Request) {
     throw err;
   }
 }
+
+export const GET = apiRoute(handleGet);
+export const POST = apiRoute(handlePost);

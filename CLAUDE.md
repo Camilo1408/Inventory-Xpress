@@ -214,7 +214,10 @@ y a `.env.example`; `env.test.ts` lo exige.
    prueba falla. Corre en los dos modos: 401 sin sesión y 403 sin permiso.
    **Todo cuerpo pasa por Zod:** `parseBody(req, schema)` de `@/lib/api-body` (nunca
    `await req.json() as {...}`, que no valida). El schema fija los tipos; las reglas de negocio
-   y sus mensajes siguen en la ruta. `src/app/api/__tests__/api-contract.test.ts` lo exige.
+   y sus mensajes siguen en la ruta.
+   Todo método se exporta como `export const POST = apiRoute(handlePost)`: un fallo inesperado
+   responde un código que también queda en el log. Los errores se registran con `reportError`
+   (`src/lib/error-report.ts`), nunca con `console.error(err)`: los de Prisma traen datos. `src/app/api/__tests__/api-contract.test.ts` lo exige.
 5. **El `NEXTAUTH_SECRET` debe ser idéntico al de Nomina Xpress en modo integrated.**
 6. **El logout en modo integrated redirige al endpoint de logout de Nomina Xpress.**
 7. **Prisma 7**: no hay `url` en `schema.prisma`, va en `prisma.config.ts`. El cliente requiere adapter.

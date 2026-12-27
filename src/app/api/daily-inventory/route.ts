@@ -13,6 +13,7 @@ import { businessToday, businessDayRange, isBusinessDate } from "@/lib/dates";
 import { laterManualNet, manualTotals, openingStocks } from "@/lib/daily-opening";
 import { z } from "zod";
 import { parseBody, parseValue, quantityField } from "@/lib/api-body";
+import { apiRoute } from "@/lib/route-errors";
 
 // Solo el sobre: los ítems se validan más abajo (después del permiso), como antes.
 const createDailySchema = z.object({
@@ -54,7 +55,7 @@ async function loadRootCategory(categoryId: string) {
 }
 
 /** GET /api/daily-inventory?date=YYYY-MM-DD&categoryId=... */
-export async function GET(req: NextRequest) {
+async function handleGet(req: NextRequest) {
   const session = await auth();
   if (!session) return NextResponse.json({ error: "No autorizado" }, { status: 401 });
   if (!config.features.dailyInventory) {
@@ -116,7 +117,7 @@ export async function GET(req: NextRequest) {
 }
 
 /** POST /api/daily-inventory — abrir inventario del día para una categoría */
-export async function POST(req: NextRequest) {
+async function handlePost(req: NextRequest) {
   const session = await auth();
   if (!session) return NextResponse.json({ error: "No autorizado" }, { status: 401 });
   if (!config.features.dailyInventory) {
@@ -270,3 +271,6 @@ export async function POST(req: NextRequest) {
 
   return NextResponse.json({ inventory: created }, { status: 201 });
 }
+
+export const GET = apiRoute(handleGet);
+export const POST = apiRoute(handlePost);

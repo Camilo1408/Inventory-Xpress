@@ -122,7 +122,7 @@ describe("POST /api/movements — productos numéricos", () => {
       `CREATE TRIGGER falla_stock BEFORE UPDATE ON "Product" BEGIN SELECT RAISE(ABORT, 'fallo simulado'); END`
     );
     try {
-      await expect(move({ productId: harina.id, type: "ENTRY", quantity: 5 })).rejects.toThrow();
+      expect((await move({ productId: harina.id, type: "ENTRY", quantity: 5 })).status).toBe(500);
     } finally {
       await prisma.$executeRawUnsafe(`DROP TRIGGER falla_stock`);
     }
@@ -389,8 +389,8 @@ describe("PATCH y DELETE /api/movements/[id] (RN-I08)", () => {
       `CREATE TRIGGER falla_stock BEFORE UPDATE ON "Product" BEGIN SELECT RAISE(ABORT, 'fallo simulado'); END`
     );
     try {
-      await expect(correct(entrada.id, { quantity: 1 })).rejects.toThrow();
-      await expect(remove(entrada.id)).rejects.toThrow();
+      expect((await correct(entrada.id, { quantity: 1 })).status).toBe(500);
+      expect((await remove(entrada.id)).status).toBe(500);
     } finally {
       await prisma.$executeRawUnsafe(`DROP TRIGGER falla_stock`);
     }

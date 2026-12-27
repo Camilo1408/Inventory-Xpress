@@ -29,10 +29,10 @@ const profile = (body: object) => patchProfile(jsonRequest("PATCH", { currentPas
 const audits = async () => (await prisma.auditLog.findMany({ orderBy: { createdAt: "asc" } })).map((a) => `${a.action}: ${a.summary}`);
 
 /** Hace fallar la auditoría, que es lo último que escribe cada operación. */
-async function withBrokenAudit(fn: () => Promise<unknown>) {
+async function withBrokenAudit(fn: () => Promise<Response>) {
   await prisma.$executeRawUnsafe(`CREATE TRIGGER no_audit BEFORE INSERT ON "AuditLog" BEGIN SELECT RAISE(ABORT, 'x'); END`);
   try {
-    await expect(fn()).rejects.toThrow();
+    expect((await fn()).status).toBe(500);
   } finally {
     await prisma.$executeRawUnsafe("DROP TRIGGER no_audit");
   }
@@ -172,7 +172,7 @@ describe("perfil", () => {
 
 describe("[NEG] si falla la auditoría, el cambio no se guarda", () => {
   const product = () => prisma.product.findUnique({ where: { id: "a" } });
-  it.each<[string, () => Promise<unknown>, () => Promise<unknown>]>([
+  it.each<[string, () => Promise<Response>, () => Promise<unknown>]>([
     ["crear producto", () => createProduct(post({ name: "Sal", unit: "kg", categoryId: "secos" })), () => prisma.product.count()],
     ["editar producto", () => editProduct("a", { name: "Otra" }), product],
     ["desactivar producto", () => dropProduct("a"), product],

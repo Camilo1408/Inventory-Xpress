@@ -6,12 +6,13 @@ import { config } from "@/lib/config";
 import { targetError } from "@/lib/delegation";
 import { unlockLogin } from "@/lib/login-throttle";
 import { canManageUsers } from "@/lib/permissions";
+import { apiRoute } from "@/lib/route-errors";
 
 /**
  * POST /api/admin/users/[id]/unlock — borra los contadores de intentos fallidos del usuario
  * para que pueda entrar sin esperar a que venza el bloqueo.
  */
-export async function POST(_req: Request, { params }: { params: Promise<{ id: string }> }) {
+async function handlePost(_req: Request, { params }: { params: Promise<{ id: string }> }) {
   if (!config.features.userManagement) return NextResponse.json({ error: "No disponible" }, { status: 404 });
 
   const session = await auth();
@@ -32,3 +33,5 @@ export async function POST(_req: Request, { params }: { params: Promise<{ id: st
   });
   return NextResponse.json({ ok: true, cleared });
 }
+
+export const POST = apiRoute(handlePost);

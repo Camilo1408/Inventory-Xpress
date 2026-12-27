@@ -1,3 +1,4 @@
+import { reportError } from "@/lib/error-report";
 import { prisma } from "@/lib/db";
 
 /**
@@ -159,7 +160,7 @@ export async function clearLoginLock(username: string): Promise<void> {
   try {
     await unlockLogin(username);
   } catch (err) {
-    console.error("[login-throttle] no se pudieron borrar los contadores", err);
+    reportError("login-throttle: no se pudieron borrar los contadores", err);
   }
 }
 
@@ -172,7 +173,7 @@ export async function lockedUsernames(now: Date = new Date()): Promise<Set<strin
     const rows = await prisma.loginThrottle.findMany({ where: { lockedUntil: { gt: now } }, select: { key: true } });
     return new Set(rows.map((r) => r.key.slice(2).split("|ip:")[0]));
   } catch (err) {
-    console.error("[login-throttle] no se pudieron leer los bloqueos", err);
+    reportError("login-throttle: no se pudieron leer los bloqueos", err);
     return new Set();
   }
 }

@@ -7,7 +7,7 @@ import { config } from "@/lib/config";
 import { canAccessInventory } from "@/lib/permissions";
 import { auditInTx } from "@/lib/audit";
 import { HttpError } from "@/lib/http-error";
-import { handleHttpErrors } from "@/lib/route-errors";
+import { apiRoute, handleHttpErrors } from "@/lib/route-errors";
 import { lockRow, writeTx } from "@/lib/write-tx";
 import { z } from "zod";
 import { parseBody } from "@/lib/api-body";
@@ -23,7 +23,7 @@ function isStandalone() {
 }
 
 /** PATCH /api/profile — el usuario en sesión edita su propio usuario/contraseña. */
-export async function PATCH(req: Request) {
+async function handlePatch(req: Request) {
   // En modo integrado, el perfil se gestiona en Nómina Xpress.
   if (!isStandalone()) return NextResponse.json({ error: "No disponible" }, { status: 404 });
 
@@ -91,3 +91,5 @@ export async function PATCH(req: Request) {
     return NextResponse.json({ ok: true, username });
   });
 }
+
+export const PATCH = apiRoute(handlePatch);

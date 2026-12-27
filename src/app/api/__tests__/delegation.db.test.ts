@@ -168,7 +168,7 @@ describe("integridad", () => {
   it("[NEG] si la auditoría falla, el cambio de permisos se revierte", async () => {
     await prisma.$executeRawUnsafe(`CREATE TRIGGER no_audit BEFORE INSERT ON "AuditLog" BEGIN SELECT RAISE(ABORT, 'x'); END`);
     try {
-      await expect(edit(employee.id, { permsGrant: [AUDIT] })).rejects.toThrow();
+      expect((await edit(employee.id, { permsGrant: [AUDIT] })).status).toBe(500);
       expect((await prisma.user.findUniqueOrThrow({ where: { id: employee.id } })).permsGrant).toBe("[]");
     } finally {
       await prisma.$executeRawUnsafe("DROP TRIGGER no_audit");

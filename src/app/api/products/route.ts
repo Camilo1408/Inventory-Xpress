@@ -6,7 +6,7 @@ import { isBottleLevel } from "@/lib/bottle";
 import { roundQty } from "@/lib/quantity";
 import { auditInTx } from "@/lib/audit";
 import { HttpError } from "@/lib/http-error";
-import { handleHttpErrors } from "@/lib/route-errors";
+import { apiRoute, handleHttpErrors } from "@/lib/route-errors";
 import { lockRow, writeTx } from "@/lib/write-tx";
 import { z } from "zod";
 import { parseBody } from "@/lib/api-body";
@@ -20,7 +20,7 @@ const createProductSchema = z.object({
   alertBottleLevel: z.string().nullish(),
 });
 
-export async function GET(req: Request) {
+async function handleGet(req: Request) {
   const session = await auth();
   if (!session) return NextResponse.json({ error: "No autorizado" }, { status: 401 });
   if (!canAccessInventory(session.user)) {
@@ -45,7 +45,7 @@ export async function GET(req: Request) {
   return NextResponse.json({ products });
 }
 
-export async function POST(req: Request) {
+async function handlePost(req: Request) {
   const session = await auth();
   if (!session) return NextResponse.json({ error: "No autorizado" }, { status: 401 });
   if (!canCreateProducts(session.user)) {
@@ -89,3 +89,6 @@ export async function POST(req: Request) {
     return NextResponse.json({ product }, { status: 201 });
   });
 }
+
+export const GET = apiRoute(handleGet);
+export const POST = apiRoute(handlePost);

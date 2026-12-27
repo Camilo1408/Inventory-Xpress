@@ -1,3 +1,4 @@
+import { reportError } from "@/lib/error-report";
 import { randomBytes } from "node:crypto";
 import bcrypt from "bcryptjs";
 import { CredentialsSignin } from "next-auth";
@@ -35,7 +36,7 @@ async function failOpen<T>(fn: () => Promise<T>, fallback: T): Promise<T> {
   try {
     return await fn();
   } catch (err) {
-    console.error("[login-throttle] sin límite de intentos para esta petición", err);
+    reportError("login-throttle: sin límite de intentos para esta petición", err);
     return fallback;
   }
 }

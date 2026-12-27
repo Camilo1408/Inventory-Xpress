@@ -137,7 +137,7 @@ describe("la misma jornada a la vez", () => {
   it("[NEG] si falla el ajuste de apertura, no queda una jornada abierta a medias", async () => {
     await prisma.$executeRawUnsafe(`CREATE TRIGGER no_mov BEFORE INSERT ON "StockMovement" BEGIN SELECT RAISE(ABORT, 'x'); END`);
     try {
-      await expect(open(items)).rejects.toThrow();
+      expect((await open(items)).status).toBe(500);
       expect(await prisma.dailyInventory.count()).toBe(0);
     } finally {
       await prisma.$executeRawUnsafe("DROP TRIGGER no_mov");

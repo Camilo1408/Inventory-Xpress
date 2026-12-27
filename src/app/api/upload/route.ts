@@ -3,6 +3,7 @@ import { NextResponse } from "next/server";
 import { auth } from "@/lib/auth";
 import { MAX_IMAGE_BYTES, detectImageType, readCapped } from "@/lib/image-upload";
 import { canCreateProducts, canEditProducts } from "@/lib/permissions";
+import { apiRoute } from "@/lib/route-errors";
 
 /** Base del filename sin rutas ni caracteres raros, acotada en longitud. */
 function sanitizeFilename(raw: string): string {
@@ -12,7 +13,7 @@ function sanitizeFilename(raw: string): string {
   return clean || "product-image";
 }
 
-export async function POST(req: Request) {
+async function handlePost(req: Request) {
   const session = await auth();
   if (!session) return NextResponse.json({ error: "No autorizado" }, { status: 401 });
   // La subida de imagen ocurre en los formularios de crear/editar producto:
@@ -42,3 +43,5 @@ export async function POST(req: Request) {
   });
   return NextResponse.json(blob);
 }
+
+export const POST = apiRoute(handlePost);

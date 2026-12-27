@@ -3,7 +3,7 @@ import { auth } from "@/lib/auth";
 import { canManageCategories } from "@/lib/permissions";
 import { auditInTx } from "@/lib/audit";
 import { HttpError } from "@/lib/http-error";
-import { handleHttpErrors } from "@/lib/route-errors";
+import { apiRoute, handleHttpErrors } from "@/lib/route-errors";
 import { lockRow, writeTx } from "@/lib/write-tx";
 import { z } from "zod";
 import { parseBody } from "@/lib/api-body";
@@ -13,7 +13,7 @@ const updateCategorySchema = z.object({
   active: z.boolean().optional(),
 });
 
-export async function PATCH(req: Request, { params }: { params: Promise<{ id: string }> }) {
+async function handlePatch(req: Request, { params }: { params: Promise<{ id: string }> }) {
   const session = await auth();
   if (!session) return NextResponse.json({ error: "No autorizado" }, { status: 401 });
   if (!canManageCategories(session.user)) {
@@ -56,7 +56,7 @@ export async function PATCH(req: Request, { params }: { params: Promise<{ id: st
   });
 }
 
-export async function DELETE(_req: Request, { params }: { params: Promise<{ id: string }> }) {
+async function handleDelete(_req: Request, { params }: { params: Promise<{ id: string }> }) {
   const session = await auth();
   if (!session) return NextResponse.json({ error: "No autorizado" }, { status: 401 });
   if (!canManageCategories(session.user)) {
@@ -88,3 +88,6 @@ export async function DELETE(_req: Request, { params }: { params: Promise<{ id: 
     return NextResponse.json({ ok: true });
   });
 }
+
+export const PATCH = apiRoute(handlePatch);
+export const DELETE = apiRoute(handleDelete);

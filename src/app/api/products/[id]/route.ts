@@ -6,7 +6,7 @@ import { isBottleLevel } from "@/lib/bottle";
 import { roundQty } from "@/lib/quantity";
 import { auditInTx } from "@/lib/audit";
 import { HttpError } from "@/lib/http-error";
-import { handleHttpErrors } from "@/lib/route-errors";
+import { apiRoute, handleHttpErrors } from "@/lib/route-errors";
 import { lockRow, writeTx, type Tx } from "@/lib/write-tx";
 import { z } from "zod";
 import { parseBody } from "@/lib/api-body";
@@ -21,7 +21,7 @@ const updateProductSchema = z.object({
   alertBottleLevel: z.string().nullish(),
 });
 
-export async function GET(_req: Request, { params }: { params: Promise<{ id: string }> }) {
+async function handleGet(_req: Request, { params }: { params: Promise<{ id: string }> }) {
   const session = await auth();
   if (!session) return NextResponse.json({ error: "No autorizado" }, { status: 401 });
   if (!canAccessInventory(session.user)) {
@@ -38,7 +38,7 @@ export async function GET(_req: Request, { params }: { params: Promise<{ id: str
   return NextResponse.json({ product });
 }
 
-export async function PATCH(req: Request, { params }: { params: Promise<{ id: string }> }) {
+async function handlePatch(req: Request, { params }: { params: Promise<{ id: string }> }) {
   const session = await auth();
   if (!session) return NextResponse.json({ error: "No autorizado" }, { status: 401 });
 
@@ -131,7 +131,7 @@ function describeChanges(before: ProductSnapshot, after: ProductSnapshot): strin
   return changes.join(", ");
 }
 
-export async function DELETE(req: Request, { params }: { params: Promise<{ id: string }> }) {
+async function handleDelete(req: Request, { params }: { params: Promise<{ id: string }> }) {
   const session = await auth();
   if (!session) return NextResponse.json({ error: "No autorizado" }, { status: 401 });
 
@@ -184,3 +184,7 @@ export async function DELETE(req: Request, { params }: { params: Promise<{ id: s
     return NextResponse.json({ ok: true });
   });
 }
+
+export const GET = apiRoute(handleGet);
+export const PATCH = apiRoute(handlePatch);
+export const DELETE = apiRoute(handleDelete);

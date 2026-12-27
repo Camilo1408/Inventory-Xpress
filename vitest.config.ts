@@ -4,6 +4,8 @@ import path from "node:path";
 export default defineConfig({
   resolve: { alias: { "@": path.resolve(__dirname, "src") } },
   test: {
+    // Algunas pruebas abren procesos (Prisma, scripts): con la máquina cargada pasan de 5 s.
+    testTimeout: 20_000,
     environment: "node",
     // .claude/worktrees guarda copias del repo: sin esto Vitest las contaría dos veces.
     // e2e/ son pruebas de navegador de Playwright, no de Vitest.

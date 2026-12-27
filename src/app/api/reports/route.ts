@@ -5,6 +5,7 @@ import { Prisma } from "@/generated/prisma/client";
 import { prisma } from "@/lib/db";
 import { canViewReports } from "@/lib/permissions";
 import { businessToday, businessDayStart } from "@/lib/dates";
+import { apiRoute } from "@/lib/route-errors";
 
 type Period = "week" | "fortnight" | "month" | "all";
 
@@ -37,7 +38,7 @@ function getPeriodDateFrom(period: Period): Date | null {
   return null; // "all" — sin límite de fecha
 }
 
-export async function GET(req: Request) {
+async function handleGet(req: Request) {
   const session = await auth();
   if (!session) return NextResponse.json({ error: "No autorizado" }, { status: 401 });
   if (!canViewReports(session.user)) {
@@ -104,3 +105,5 @@ export async function GET(req: Request) {
 
   return NextResponse.json({ rows, period });
 }
+
+export const GET = apiRoute(handleGet);

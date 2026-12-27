@@ -25,6 +25,14 @@ describe("contrato de las rutas de la API", () => {
     expect(routes.length).toBeGreaterThanOrEqual(19);
   });
 
+  it("todo método se exporta con apiRoute: un fallo responde JSON con un código, sin detalles", () => {
+    const offenders = routes
+      .filter((r) => r.file !== "auth/[...nextauth]/route.ts")
+      .filter((r) => /export (async )?function (GET|POST|PUT|PATCH|DELETE)/.test(r.src) || !/export const \w+ = apiRoute\(/.test(r.src))
+      .map((r) => r.file);
+    expect(offenders).toEqual([]);
+  });
+
   it("ningún cuerpo con `as` en vez de validación: usar parseBody de @/lib/api-body", () => {
     const offenders = routes.filter((r) => /\.json\(\)\s*as\b/.test(r.src)).map((r) => r.file);
     expect(offenders).toEqual([]);

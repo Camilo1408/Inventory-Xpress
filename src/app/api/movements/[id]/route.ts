@@ -7,7 +7,7 @@ import { toBusinessDate } from "@/lib/dates";
 import { auditInTx } from "@/lib/audit";
 import { HttpError } from "@/lib/http-error";
 import { roundQty } from "@/lib/quantity";
-import { handleHttpErrors } from "@/lib/route-errors";
+import { apiRoute, handleHttpErrors } from "@/lib/route-errors";
 import { lockRow, writeTx, type Tx } from "@/lib/write-tx";
 import { z } from "zod";
 import { parseBody, quantityField } from "@/lib/api-body";
@@ -131,7 +131,7 @@ function productUpdateForDelta(loaded: LoadedMovement, delta: number): Prisma.Pr
 }
 
 /** PATCH /api/movements/[id] — body { quantity?, notes? } */
-export async function PATCH(req: Request, { params }: { params: Promise<{ id: string }> }) {
+async function handlePatch(req: Request, { params }: { params: Promise<{ id: string }> }) {
   const session = await auth();
   if (!session) return NextResponse.json({ error: "No autorizado" }, { status: 401 });
   if (!canEditMovements(session.user)) {
@@ -191,7 +191,7 @@ export async function PATCH(req: Request, { params }: { params: Promise<{ id: st
 }
 
 /** DELETE /api/movements/[id] — revierte el efecto en stock y elimina el registro. */
-export async function DELETE(_req: Request, { params }: { params: Promise<{ id: string }> }) {
+async function handleDelete(_req: Request, { params }: { params: Promise<{ id: string }> }) {
   const session = await auth();
   if (!session) return NextResponse.json({ error: "No autorizado" }, { status: 401 });
   if (!canEditMovements(session.user)) {
@@ -218,3 +218,6 @@ export async function DELETE(_req: Request, { params }: { params: Promise<{ id: 
     return NextResponse.json({ ok: true });
   });
 }
+
+export const PATCH = apiRoute(handlePatch);
+export const DELETE = apiRoute(handleDelete);

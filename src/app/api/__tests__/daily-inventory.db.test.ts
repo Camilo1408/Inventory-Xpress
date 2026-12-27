@@ -273,7 +273,7 @@ describe("Cierre de jornada", () => {
       `CREATE TRIGGER falla_b BEFORE UPDATE ON "Product" WHEN OLD.id = '${b.id}' BEGIN SELECT RAISE(ABORT, 'fallo simulado'); END`
     );
     try {
-      await expect(close(id, [{ productId: a.id, finalCount: 6 }, { productId: b.id, finalCount: 1 }])).rejects.toThrow();
+      expect((await close(id, [{ productId: a.id, finalCount: 6 }, { productId: b.id, finalCount: 1 }])).status).toBe(500);
     } finally {
       await prisma.$executeRawUnsafe(`DROP TRIGGER falla_b`);
     }

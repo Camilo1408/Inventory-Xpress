@@ -3,8 +3,9 @@ import { auth } from "@/lib/auth";
 import { roundQty } from "@/lib/quantity";
 import { prisma } from "@/lib/db";
 import { canAccessInventory } from "@/lib/permissions";
+import { apiRoute } from "@/lib/route-errors";
 
-export async function GET(req: Request) {
+async function handleGet(req: Request) {
   const session = await auth();
   if (!session) return NextResponse.json({ error: "No autorizado" }, { status: 401 });
   if (!canAccessInventory(session.user)) {
@@ -33,3 +34,5 @@ export async function GET(req: Request) {
 
   return NextResponse.json({ alerts, total: alerts.length });
 }
+
+export const GET = apiRoute(handleGet);

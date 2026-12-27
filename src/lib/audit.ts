@@ -1,3 +1,4 @@
+import { reportError } from "@/lib/error-report";
 import type { Prisma } from "@/generated/prisma/client";
 import { prisma } from "./db";
 
@@ -48,7 +49,7 @@ export async function audit(input: AuditInput): Promise<void> {
   try {
     await prisma.auditLog.create({ data: toRow(input) });
   } catch (e) {
-    console.error("audit error", e);
+    reportError("auditoría", e);
   }
 }
 

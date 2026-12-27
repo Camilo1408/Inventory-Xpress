@@ -8,7 +8,7 @@ import { roundQty } from "@/lib/quantity";
 import type { Prisma } from "@/generated/prisma/client";
 import { bulkUpdate } from "@/lib/bulk-update";
 import { planBottleClose, planNumericClose, type CloseStock } from "@/lib/daily-close";
-import { handleHttpErrors } from "@/lib/route-errors";
+import { apiRoute, handleHttpErrors } from "@/lib/route-errors";
 import { lockRow, writeTx } from "@/lib/write-tx";
 import { NextRequest, NextResponse } from "next/server";
 import { config } from "@/lib/config";
@@ -51,7 +51,7 @@ const hasRepeated = (rows: { productId: string }[]) => new Set(rows.map((r) => r
  *  body { action: "editInitial", initialCounts: [...] } → corregir conteo inicial de una jornada ABIERTA
  *                                                         (permiso :edit de la categoría, igual que reabrir)
  */
-export async function PATCH(
+async function handlePatch(
   req: NextRequest,
   { params }: { params: Promise<{ id: string }> }
 ) {
@@ -541,7 +541,7 @@ export async function PATCH(
  *  Revierte cualquier ajuste de stock hecho al abrir ("daily_open_adjust") antes
  *  de borrar, y borra el registro (los DailyInventoryItem caen en cascada).
  */
-export async function DELETE(
+async function handleDelete(
   req: NextRequest,
   { params }: { params: Promise<{ id: string }> }
 ) {
@@ -620,3 +620,6 @@ export async function DELETE(
     return NextResponse.json({ ok: true });
   });
 }
+
+export const PATCH = apiRoute(handlePatch);
+export const DELETE = apiRoute(handleDelete);

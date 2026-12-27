@@ -6,7 +6,7 @@ import { isBottleTrackedSlug } from "@/lib/bottle";
 import { businessRangeFilter, isBusinessDate } from "@/lib/dates";
 import { HttpError } from "@/lib/http-error";
 import { idempotencyKeyField, movementIdFor } from "@/lib/idempotency";
-import { handleHttpErrors } from "@/lib/route-errors";
+import { apiRoute, handleHttpErrors } from "@/lib/route-errors";
 import { planBottleMovement, planNumericMovement } from "@/lib/stock";
 import { lockRow, writeTx } from "@/lib/write-tx";
 import { parsePage } from "@/lib/utils";
@@ -26,7 +26,7 @@ const createMovementSchema = z.object({
   idempotencyKey: idempotencyKeyField,
 });
 
-export async function GET(req: Request) {
+async function handleGet(req: Request) {
   const session = await auth();
   if (!session) return NextResponse.json({ error: "No autorizado" }, { status: 401 });
   if (!canAccessInventory(session.user)) {
@@ -64,7 +64,7 @@ export async function GET(req: Request) {
   return NextResponse.json({ movements, total, page, limit });
 }
 
-export async function POST(req: Request) {
+async function handlePost(req: Request) {
   const session = await auth();
   if (!session) return NextResponse.json({ error: "No autorizado" }, { status: 401 });
   if (!canDoStockCount(session.user)) {
@@ -139,3 +139,6 @@ export async function POST(req: Request) {
     return NextResponse.json(result, { status: replayed ? 200 : 201 });
   });
 }
+
+export const GET = apiRoute(handleGet);
+export const POST = apiRoute(handlePost);

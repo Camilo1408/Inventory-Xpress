@@ -6,7 +6,7 @@ import { uniqueSlug } from "@/lib/slug";
 import { notifyNominaCategoryCreated } from "@/lib/permission-registry";
 import { auditInTx } from "@/lib/audit";
 import { HttpError } from "@/lib/http-error";
-import { handleHttpErrors } from "@/lib/route-errors";
+import { apiRoute, handleHttpErrors } from "@/lib/route-errors";
 import { lockRow, writeTx } from "@/lib/write-tx";
 import { z } from "zod";
 import { parseBody } from "@/lib/api-body";
@@ -16,7 +16,7 @@ const createCategorySchema = z.object({
   parentId: z.string().nullish(),
 });
 
-export async function GET() {
+async function handleGet() {
   const session = await auth();
   if (!session) return NextResponse.json({ error: "No autorizado" }, { status: 401 });
   if (!canAccessInventory(session.user)) {
@@ -40,7 +40,7 @@ export async function GET() {
   return NextResponse.json({ categories });
 }
 
-export async function POST(req: Request) {
+async function handlePost(req: Request) {
   const session = await auth();
   if (!session) return NextResponse.json({ error: "No autorizado" }, { status: 401 });
   if (!canManageCategories(session.user)) {
@@ -115,3 +115,6 @@ export async function POST(req: Request) {
     return NextResponse.json({ category }, { status: 201 });
   });
 }
+
+export const GET = apiRoute(handleGet);
+export const POST = apiRoute(handlePost);

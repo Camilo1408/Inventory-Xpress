@@ -9,6 +9,7 @@ import { config } from "@/lib/config";
 import { grantKeysError } from "@/lib/delegation";
 import { z } from "zod";
 import { parseBody } from "@/lib/api-body";
+import { apiRoute } from "@/lib/route-errors";
 
 const createRoleSchema = z.object({
   name: z.string().nullish(),
@@ -20,7 +21,7 @@ function isStandalone() {
   return config.features.userManagement;
 }
 
-export async function GET() {
+async function handleGet() {
   if (!isStandalone()) return NextResponse.json({ error: "No disponible" }, { status: 404 });
 
   const session = await auth();
@@ -45,7 +46,7 @@ export async function GET() {
   });
 }
 
-export async function POST(req: Request) {
+async function handlePost(req: Request) {
   if (!isStandalone()) return NextResponse.json({ error: "No disponible" }, { status: 404 });
 
   const session = await auth();
@@ -85,3 +86,6 @@ export async function POST(req: Request) {
 function safeParse(raw: string): unknown {
   try { return JSON.parse(raw); } catch { return []; }
 }
+
+export const GET = apiRoute(handleGet);
+export const POST = apiRoute(handlePost);
