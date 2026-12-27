@@ -419,6 +419,9 @@ Role     1─N User              (customRole; solo standalone)
    Las cantidades tienen **precisión única de 3 decimales** (`src/lib/quantity.ts`): 1 gramo en
    kilos o 1 mililitro en litros. Se redondean al entrar, al sumar y al guardar. Un tercio se
    guarda como 0.333: tres salidas de 1/3 dejan 0.001, que el siguiente conteo corrige.
+   Un doble toque o un reintento de red no registra dos veces un movimiento: el formulario envía
+   una clave por envío (`idempotencyKey`) y el id del movimiento se deriva de ella
+   (`src/lib/idempotency.ts`). La respuesta repetida es 200 en vez de 201.
 2. En **modo integrated** no hay tabla de usuarios: `userId`/`userName` en los movimientos
    son *strings* copiados del JWT (no claves foráneas).
 3. El `slug` de una categoría es **estable**: se genera una vez al crear y no cambia aunque

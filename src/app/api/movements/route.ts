@@ -4,6 +4,7 @@ import { prisma } from "@/lib/db";
 import { canDoStockCount, canAdjustStock, canAccessInventory } from "@/lib/permissions";
 import { isBottleTrackedSlug } from "@/lib/bottle";
 import { HttpError } from "@/lib/http-error";
+import { idempotencyKeyField, movementIdFor } from "@/lib/idempotency";
 import { handleHttpErrors } from "@/lib/route-errors";
 import { planBottleMovement, planNumericMovement } from "@/lib/stock";
 import { lockRow, writeTx } from "@/lib/write-tx";
@@ -19,6 +20,8 @@ const createMovementSchema = z.object({
   // Solo para BOTTLE_ADJUST (licores de cócteles)
   bottleLevel: z.string().nullish(),
   reserveBottles: z.number({ error: "Reserva inválida" }).optional(),
+  // La misma en cada reintento del mismo envío: ver idempotency.ts
+  idempotencyKey: idempotencyKeyField,
 });
 
 export async function GET(req: Request) {
@@ -108,11 +111,23 @@ export async function POST(req: Request) {
   const input = { ...body, productId: body.productId, type: body.type };
   const userId = session.user.id;
   const userName = session.user.name ?? session.user.username;
+  const id = body.idempotencyKey ? movementIdFor(userId, body.idempotencyKey) : undefined;
 
   return handleHttpErrors(async () => {
-    const result = await writeTx(async (tx) => {
+    const { replayed, ...result } = await writeTx(async (tx) => {
       // El turno primero: el stock se lee y se valida ya sin nadie más escribiendo.
       await lockRow(tx, "Product", input.productId);
+
+      // Este envío ya se registró: se responde lo mismo, sin volver a mover el stock.
+      const previous = id ? await tx.stockMovement.findUnique({ where: { id }, include: { product: true } }) : null;
+      if (previous) {
+        const { product, ...movement } = previous;
+        if (movement.productId !== input.productId) {
+          throw new HttpError(409, "Este envío ya se registró con otro producto. Recarga la página.");
+        }
+        return { movement, product, replayed: true };
+      }
+
       const product = await tx.product.findUnique({
         where: { id: input.productId },
         include: { category: { select: { slug: true } } },
@@ -123,11 +138,11 @@ export async function POST(req: Request) {
       const plan = isBottle ? planBottleMovement(product, input) : planNumericMovement(product, input);
 
       const movement = await tx.stockMovement.create({
-        data: { ...plan.movement, productId: product.id, userId, userName },
+        data: { ...plan.movement, id, productId: product.id, userId, userName },
       });
       const updated = await tx.product.update({ where: { id: product.id }, data: plan.product });
-      return { movement, product: updated };
+      return { movement, product: updated, replayed: false };
     });
-    return NextResponse.json(result, { status: 201 });
+    return NextResponse.json(result, { status: replayed ? 200 : 201 });
   });
 }
