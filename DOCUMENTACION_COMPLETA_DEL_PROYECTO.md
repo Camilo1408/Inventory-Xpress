@@ -193,6 +193,7 @@ En Next.js 16 el middleware se llama `proxy.ts` (no `middleware.ts` en la raíz)
 - Sin sesión → redirige a `/login` (standalone) o a `NOMINA_APP_URL/login` (integrated).
 - Con sesión pero sin acceso efectivo (`canAccessInventory`) → redirige a `/unauthorized`.
 - El control fino se resuelve en cada Server Component / API route contra la BD.
+- A cada página le genera un **nonce** y su Content-Security-Policy (ver §20).
 
 ### 5.5 Flujo de datos (invariante clave)
 
@@ -342,6 +343,13 @@ Las de integración cubren las reglas de negocio del Plan de Calidad:
 
 Toda prueba de integración termina con `expectLedger`: el stock actual debe ser igual al
 stock de partida más la suma de sus movimientos.
+
+### 11.1.b Pruebas de navegador (Playwright)
+
+`pnpm build` y luego `pnpm test:e2e` corren `e2e/` contra el build de producción en modo
+standalone, con una SQLite efímera (`e2e.db`) y los usuarios demo. Comprueban que un script
+inyectado no se ejecuta y que todas las pantallas cargan sin errores de consola ni respuestas
+5xx. El CI las corre en cada PR. `E2E_CHANNEL=chrome` usa el Chrome instalado.
 
 ### 11.2 Baterías E2E manuales (`prisma/*.ts`)
 
@@ -778,6 +786,10 @@ Retención de **180 días** (6 meses); ver §21.
    OFF, `/api/daily-inventory*` responde 403.
 7. Los cambios de permisos en integrated requieren **re-login** (el JWT se firma al iniciar
    sesión); en standalone aplican sin re-login.
+8. **Content-Security-Policy con nonce** (`src/lib/csp.ts`): cada página recibe del proxy un
+   nonce nuevo y solo corren los scripts que lo llevan. Sin `unsafe-inline` ni `unsafe-eval`
+   en scripts. La API y los archivos reciben la política base desde `next.config.ts`; ninguna
+   respuesta lleva dos políticas. Los estilos en línea siguen permitidos (Radix y sonner).
 
 ## 21. Auditabilidad y trazabilidad
 
@@ -855,9 +867,8 @@ de hoy). Resumen del **modelo destino**:
 
 ## 25. Limitaciones actuales
 
-- **Sin pruebas E2E de navegador en el CI:** Vitest cubre la lógica y las rutas contra una
-  base real (§11.1), pero las baterías E2E de `prisma/` (§11.2) siguen ejecutándose a mano y
-  exigen dev server en standalone y BD local sembrada.
+- **Baterías de `prisma/` (§11.2) manuales:** exigen dev server en standalone y BD local
+  sembrada. El CI corre Vitest (§11.1) y las pruebas de navegador (§11.1.b).
 - **Los cambios de permisos en integrado exigen re-login:** la clave
   `inventory:movements:edit` ya la emite Nómina Xpress (desde el 2026-07-26), pero un `ADMIN`
   que no haya vuelto a iniciar sesión seguirá sin ver "Corregir movimientos" hasta que su JWT

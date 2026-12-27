@@ -64,6 +64,54 @@ jobs:
       - name: Dependencias de producción sin vulnerabilidades críticas
         run: pnpm audit --prod --audit-level critical
 
+  e2e:
+    # Pruebas de navegador contra el build de producción en modo standalone, con una SQLite
+    # efímera y los usuarios demo públicos. Sin secretos.
+    name: E2E (Playwright)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      TURSO_DATABASE_URL: file:./e2e.db
+      NEXTAUTH_SECRET: ci-only-not-a-real-secret-000000000000
+      NEXTAUTH_URL: http://localhost:3180
+      NEXT_PUBLIC_FEATURE_COCKTAILS: "true"
+      NEXT_PUBLIC_FEATURE_DAILY_INV: "true"
+      NEXT_TELEMETRY_DISABLED: "1"
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: "pnpm"
+
+      - name: Instalar dependencias
+        run: pnpm install --frozen-lockfile
+
+      - name: Instalar Chromium
+        run: pnpm exec playwright install --with-deps chromium
+
+      - name: Build de producción
+        run: pnpm build
+
+      - name: Pruebas E2E
+        run: pnpm test:e2e
+
+      - name: Guardar el informe si algo falla
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-report-e2e
+          path: |
+            playwright-report/
+            test-results/
+          retention-days: 7
+
   integracion:
     # Fase 2: las dos aplicaciones reales en modo integrado (cookie compartida, verificación
     # de sesión y revocación entre Nómina e Inventory). Las pruebas viven en Nómina Xpress

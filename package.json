@@ -9,6 +9,7 @@
     "lint": "eslint",
     "seed": "tsx prisma/seed.ts",
     "test": "vitest run",
+    "test:e2e": "playwright test",
     "docs:pdf": "node scripts/build-docs-pdf.mjs"
   },
   "dependencies": {
@@ -48,6 +49,7 @@
     }
   },
   "devDependencies": {
+    "@playwright/test": "^1.66.1",
     "@tailwindcss/postcss": "^4.3.4",
     "@types/bcryptjs": "^3.0.0",
     "@types/node": "^20.19.43",

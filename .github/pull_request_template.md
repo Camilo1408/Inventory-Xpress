@@ -18,7 +18,7 @@ El CI ("Tipos, lint, pruebas y build") ya es obligatorio para hacer merge.
 - [ ] Sin `any`, sin secretos ni contraseñas en código, docs o pruebas.
 - [ ] Hay pruebas que fallarían sin este cambio (o explico por qué no aplica).
 - [ ] Si cambia el esquema: script de migración idempotente, aplicado en el demo antes del merge.
-- [ ] Si cambia un origen externo (CDN, API, imágenes): actualizada la CSP de `next.config.ts`.
+- [ ] Si cambia un origen externo (CDN, API, imágenes): actualizada la CSP de `src/lib/csp.ts`.
 - [ ] Si cambia la funcionalidad: actualizados `DOCUMENTACION_COMPLETA_DEL_PROYECTO.md`,
       `MANUAL_DE_USUARIO.md` y sus PDF (`pnpm docs:pdf`).
 - [ ] Después del merge: verificar el demo antes de promover a un cliente (`scripts/promote-client.mjs`).

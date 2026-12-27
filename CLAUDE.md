@@ -11,6 +11,8 @@ Sistema web de gestión de inventario para cualquier negocio que maneje insumos 
   **SQLite real** (no mocks): `vitest.global-setup.ts` crea una base plantilla con `prisma db push`
   y cada archivo trabaja sobre su copia. Su primer import debe ser `@/test/db`, que fija
   `TURSO_DATABASE_URL` antes de que cargue `@/lib/db`. Nunca tocan `inventario.db` ni Turso.
+- `pnpm test:e2e` — Playwright contra el build de producción (correr antes `pnpm build`), en modo
+  standalone y con una SQLite efímera (`e2e/`). `E2E_CHANNEL=chrome` usa el Chrome instalado.
 - `pnpm docs:pdf` — Regenera `DOCUMENTACION_COMPLETA_DEL_PROYECTO.pdf` y `MANUAL_DE_USUARIO.pdf`
   desde sus `.md` (Chrome o Edge headless; `CHROME_PATH` para otro). Correrlo en el mismo cambio
   que toque esos `.md` o `docs/img/`.
@@ -48,6 +50,9 @@ AUTH_MODE=integrated  → Sin login, valida JWT de cookie de Nomina Xpress
 ### Next.js 16 — Convenciones importantes
 
 - El middleware en Next.js 16 es `src/proxy.ts` (no `middleware.ts` en la raíz)
+- **CSP con nonce:** `src/proxy.ts` genera uno por petición de página y `src/lib/csp.ts` define la
+  política. Sin `unsafe-inline` ni `unsafe-eval` en scripts: todo `<script>` en línea necesita el
+  nonce del layout raíz. La API y los archivos reciben la política base desde `next.config.ts`.
 - Prisma 7 no soporta `url` en `schema.prisma` — la URL va en `prisma.config.ts`
 - El cliente Prisma se inicializa con adapter y está en `src/generated/prisma/`
 
