@@ -11,8 +11,11 @@ export default async function ProductosPage() {
 
   const [products, rootCategories] = await Promise.all([
     prisma.product.findMany({
-      include: {
-        category: { select: { id: true, name: true, slug: true, parentId: true, sortOrder: true } },
+      // Solo lo que usa la tabla: todo esto viaja al navegador.
+      select: {
+        id: true, name: true, unit: true, currentStock: true, minStock: true, imageUrl: true, active: true,
+        bottleLevel: true, reserveBottles: true, alertBottleLevel: true,
+        category: { select: { id: true, name: true, slug: true, parentId: true } },
       },
       // Orden: por (sub)categoría según el inventario físico, luego nombre.
       orderBy: [{ active: "desc" }, { category: { sortOrder: "asc" } }, { name: "asc" }],

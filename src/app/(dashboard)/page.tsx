@@ -28,9 +28,10 @@ export default async function DashboardPage() {
       where: { active: true, bottleLevel: { not: null } },
       select: { bottleLevel: true, reserveBottles: true, alertBottleLevel: true, category: { select: { slug: true } } },
     }),
-    prisma.stockMovement.findMany({
-      where: { createdAt: { gte: today } },
-      select: { type: true, quantity: true },
+    prisma.stockMovement.groupBy({
+      by: ["type"],
+      where: { createdAt: { gte: today }, type: { in: ["ENTRY", "EXIT"] } },
+      _count: true,
     }),
     prisma.stockMovement.findMany({
       orderBy: { createdAt: "desc" },
@@ -39,11 +40,8 @@ export default async function DashboardPage() {
     }),
   ]);
 
-  // Bajo mínimo: se deriva de la MISMA lista (ya ordenada por nombre e incluye
-  // categoría), sin una consulta extra a la BD.
-  const belowMin = alertProducts.filter((p) => p.currentStock <= p.minStock);
-  const alertCount = belowMin.length;
-  const lowStockProducts = belowMin.slice(0, 8);
+  const alertCount = alertProducts.length;
+  const lowStockProducts = alertProducts.slice(0, 8);
   const bottleAlertCount = bottleAlertProducts.filter(
     (p) =>
       isBottleTrackedSlug(p.category?.slug ?? null) &&
@@ -54,8 +52,8 @@ export default async function DashboardPage() {
       )
   ).length;
   const totalAlerts = alertCount + bottleAlertCount;
-  const entradasHoy = todayMovements.filter((m) => m.type === "ENTRY").length;
-  const salidasHoy = todayMovements.filter((m) => m.type === "EXIT").length;
+  const entradasHoy = todayMovements.find((m) => m.type === "ENTRY")?._count ?? 0;
+  const salidasHoy = todayMovements.find((m) => m.type === "EXIT")?._count ?? 0;
 
   const stats = [
     { label: "Productos activos", value: totalProducts, icon: Package, color: "text-blue-600", bg: "bg-blue-50" },

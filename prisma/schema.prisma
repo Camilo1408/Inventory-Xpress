@@ -72,7 +72,9 @@ model StockMovement {
   source               String?
 
   @@unique([dailyInventoryItemId, source])
-  @@index([productId])
+  // Cubriente: responde sin tocar la tabla el stock de apertura, el día de una jornada, el
+  // historial de un producto y las sumas de los reportes (medición en DOCUMENTACION §12.5).
+  @@index([productId, createdAt, source, type, quantity])
   @@index([userId])
   @@index([createdAt])
 }
@@ -142,7 +144,7 @@ model DailyInventoryItem {
   updatedAt        DateTime       @updatedAt
 
   @@unique([dailyInventoryId, productId])
-  @@index([dailyInventoryId])
+  @@index([productId])
 }
 
 // Solo presente en modo standalone

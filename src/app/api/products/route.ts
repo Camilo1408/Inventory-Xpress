@@ -36,16 +36,13 @@ export async function GET(req: Request) {
     where: {
       ...(activeOnly && { active: true }),
       ...(categoryId && { categoryId }),
+      ...(lowStock && { minStock: { gt: 0 }, currentStock: { lte: prisma.product.fields.minStock } }),
     },
     include: { category: { select: { id: true, name: true } } },
     orderBy: { name: "asc" },
   });
 
-  const filtered = lowStock
-    ? products.filter((p) => p.minStock > 0 && p.currentStock <= p.minStock)
-    : products;
-
-  return NextResponse.json({ products: filtered });
+  return NextResponse.json({ products });
 }
 
 export async function POST(req: Request) {

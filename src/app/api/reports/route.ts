@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { auth } from "@/lib/auth";
 import { roundQty } from "@/lib/quantity";
+import { Prisma } from "@/generated/prisma/client";
 import { prisma } from "@/lib/db";
 import { canViewReports } from "@/lib/permissions";
 import { businessToday, businessDayStart } from "@/lib/dates";
@@ -48,52 +49,33 @@ export async function GET(req: Request) {
 
   const dateFrom = getPeriodDateFrom(period);
 
-  // Productos + movimientos del período en paralelo (son independientes).
-  const [products, movements] = await Promise.all([
-    // Todos los productos con categoría y categoría padre
+  // Las sumas las hace la base: traer los movimientos para sumarlos aquí tardaba 3,4 s con
+  // 500 000. Entradas y salidas incluyen los ajustes según su signo; `net` suma todo.
+  const [products, sums] = await Promise.all([
     prisma.product.findMany({
-      include: {
-        category: {
-          include: { parent: { select: { id: true, name: true } } },
-        },
+      select: {
+        id: true, name: true, unit: true, currentStock: true, active: true,
+        category: { select: { name: true, parent: { select: { name: true } } } },
       },
       orderBy: [{ active: "desc" }, { name: "asc" }],
     }),
-    // Movimientos del período (todos los productos)
-    prisma.stockMovement.findMany({
-      where: dateFrom ? { createdAt: { gte: dateFrom } } : {},
-      select: { productId: true, type: true, quantity: true },
-    }),
+    prisma.$queryRaw<{ productId: string; entries: number; exits: number; net: number }[]>`
+      SELECT "productId",
+        SUM(CASE WHEN "type" = 'ENTRY' OR ("type" = 'ADJUSTMENT' AND "quantity" > 0) THEN "quantity" ELSE 0.0 END) AS "entries",
+        SUM(CASE WHEN "type" = 'EXIT' OR ("type" = 'ADJUSTMENT' AND "quantity" < 0) THEN ABS("quantity") ELSE 0.0 END) AS "exits",
+        SUM("quantity") AS "net"
+      FROM "StockMovement"
+      ${dateFrom ? Prisma.sql`WHERE "createdAt" >= ${dateFrom}` : Prisma.empty}
+      GROUP BY "productId"`,
   ]);
-
-  // Acumular por producto:
-  // - entries: suma de cantidades positivas (ENTRY y ajustes positivos)
-  // - exits: suma de cantidades absolutas negativas (EXIT y ajustes negativos)
-  // - netDelta: suma algebraica de todos los deltas (como se almacena en DB)
-  const byProduct = new Map<string, { entries: number; exits: number; netDelta: number }>();
-
-  for (const mv of movements) {
-    const agg = byProduct.get(mv.productId) ?? { entries: 0, exits: 0, netDelta: 0 };
-    agg.netDelta += mv.quantity;
-
-    if (mv.type === "ENTRY") {
-      agg.entries += mv.quantity; // siempre positivo
-    } else if (mv.type === "EXIT") {
-      agg.exits += Math.abs(mv.quantity); // en DB es negativo, mostramos positivo
-    } else if (mv.type === "ADJUSTMENT") {
-      if (mv.quantity > 0) agg.entries += mv.quantity;
-      else agg.exits += Math.abs(mv.quantity);
-    }
-
-    byProduct.set(mv.productId, agg);
-  }
+  const byProduct = new Map(sums.map((s) => [s.productId, s]));
 
   // Construir filas del reporte
   // stock_inicial = currentStock - netDelta
   // (ya que currentStock = stock_inicial + netDelta_del_período)
   const rows = products.map((p) => {
-    const agg = byProduct.get(p.id) ?? { entries: 0, exits: 0, netDelta: 0 };
-    const stockInitial = roundQty(p.currentStock - agg.netDelta);
+    const agg = byProduct.get(p.id) ?? { entries: 0, exits: 0, net: 0 };
+    const stockInitial = roundQty(p.currentStock - agg.net);
 
     let category = "";
     let subcategory = "";

@@ -12,13 +12,11 @@ export async function GET() {
   }
 
   const products = await prisma.product.findMany({
-    where: { active: true, minStock: { gt: 0 } },
+    where: { active: true, minStock: { gt: 0 }, currentStock: { lte: prisma.product.fields.minStock } },
     include: { category: { select: { name: true } } },
   });
 
-  const list = products
-    .filter((p) => p.currentStock <= p.minStock)
-    .map((p) => ({
+  const list = products.map((p) => ({
       product: { id: p.id, name: p.name, unit: p.unit },
       currentStock: p.currentStock,
       minStock: p.minStock,

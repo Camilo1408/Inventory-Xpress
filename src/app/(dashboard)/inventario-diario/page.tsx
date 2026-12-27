@@ -107,7 +107,10 @@ export default async function InventarioDiarioPage({
 
   const products = await prisma.product.findMany({
     where: { active: true, categoryId: { in: catIds } },
-    include: { category: { select: { name: true, slug: true } } },
+    select: {
+      id: true, name: true, unit: true, currentStock: true, bottleLevel: true, reserveBottles: true, shotsCopeo: true,
+      category: { select: { name: true, slug: true } },
+    },
     // Orden por subcategoría según el inventario físico, luego nombre.
     orderBy: [{ category: { sortOrder: "asc" } }, { name: "asc" }],
   });

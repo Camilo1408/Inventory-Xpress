@@ -13,7 +13,7 @@ export default async function DashboardLayout({
 
   // Consulta compartida (cacheada por petición) con el dashboard: no se repite.
   const alertProducts = await getNumericAlertProducts().catch(() => []);
-  const alertCount = alertProducts.filter(p => p.currentStock <= p.minStock).length;
+  const alertCount = alertProducts.length;
 
   const isStandalone = config.authMode === "standalone";
   const nominaUrl = process.env.NEXT_PUBLIC_NOMINA_APP_URL;

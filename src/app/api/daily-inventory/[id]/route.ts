@@ -5,6 +5,8 @@ import { isBottleTrackedSlug, isBottleLevel, isShotsCopeoTrackedSlug } from "@/l
 import { audit, auditInTx } from "@/lib/audit";
 import { HttpError } from "@/lib/http-error";
 import { roundQty } from "@/lib/quantity";
+import type { Prisma } from "@/generated/prisma/client";
+import { bulkUpdate } from "@/lib/bulk-update";
 import { planBottleClose, planNumericClose, type CloseStock } from "@/lib/daily-close";
 import { handleHttpErrors } from "@/lib/route-errors";
 import { lockRow, writeTx } from "@/lib/write-tx";
@@ -40,6 +42,8 @@ const finalCountSchema = z.object({
 const discardSchema = z.object({ reason: z.string().nullish() });
 
 type FinalCountItem = z.output<typeof finalCountSchema>;
+
+const hasRepeated = (rows: { productId: string }[]) => new Set(rows.map((r) => r.productId)).size !== rows.length;
 
 /** PATCH /api/daily-inventory/[id]
  *  body { finalCounts: [...] }                        → cerrar inventario (permiso :close de la categoría)
@@ -105,6 +109,7 @@ export async function PATCH(
 
     const invalid = initialCounts.some((ic) => ic.initialCount < 0);
     if (invalid) return NextResponse.json({ error: "Datos inválidos en initialCounts" }, { status: 400 });
+    if (hasRepeated(initialCounts)) return NextResponse.json({ error: "Hay productos repetidos en el conteo" }, { status: 400 });
 
     return handleHttpErrors(async () => {
       const updated = await writeTx(async (tx) => {
@@ -324,9 +329,8 @@ export async function PATCH(
           (fc.unregisteredExit  != null && (typeof fc.unregisteredExit  !== "number" || fc.unregisteredExit  < 0))
         );
       });
-      if (invalid) {
-        throw new HttpError(400, "Datos inválidos en finalCounts");
-      }
+      if (invalid) throw new HttpError(400, "Datos inválidos en finalCounts");
+      if (hasRepeated(finalCounts)) throw new HttpError(400, "Hay productos repetidos en el conteo");
 
       // Movimientos registrados del día (solo manuales: source=null) — base para el "esperado".
       // Se excluyen los auto-generados por el inventario diario para no contarlos dos veces.
@@ -430,110 +434,59 @@ export async function PATCH(
         throw new HttpError(400, "Las entradas no registradas requieren motivo y hora de ingreso");
       }
 
-      // Persistir conteos, generar/editar movimientos y ajustar stock por delta.
-      for (const c of computed) {
-        const { item, finalCount, e, x, residual, newStock, entryReason, entryTime, shotsCopeo, shotsCopeoEligible } = c;
-
-        await tx.dailyInventoryItem.update({
-          where: { id: item.id },
-          data: {
-            finalCount,
-            unregisteredEntry: e,
-            unregisteredExit: x,
-            unregEntryReason: e > 0 ? entryReason : null,
-            unregEntryTime:   e > 0 ? entryTime   : null,
-            ...(shotsCopeoEligible ? { shotsCopeo } : {}),
-          },
-        });
-        await tx.product.update({
-          where: { id: item.productId },
-          data: {
-            currentStock: newStock,
-            // Solo para Licores/Vinos (única subcategoría elegible).
-            ...(shotsCopeoEligible ? { shotsCopeo } : {}),
-          },
-        });
-
-        const entryNote = e > 0
-          ? `Entrada no registrada — inventario diario ${inventory.date}. Hora: ${entryTime}. Motivo: ${entryReason}`
-          : `Entrada no registrada — inventario diario ${inventory.date}`;
-
-        // Movimientos auto-generados (qty con signo): recerrar los edita en lugar de duplicarlos.
-        const targets = [
-          { source: "daily_nr_entry",     type: "ENTRY",      qty: e,        note: entryNote },
-          { source: "daily_nr_exit",      type: "EXIT",       qty: roundQty(-x),       note: `Salida no registrada — inventario diario ${inventory.date}` },
-          { source: "daily_close_adjust", type: "ADJUSTMENT", qty: residual, note: `Ajuste por diferencia residual — inventario diario ${inventory.date}` },
-        ];
-
-        for (const t of targets) {
-          const existing = autoByKey.get(`${item.id}:${t.source}`);
-          if (existing) {
-            // Editar el registro existente (preserva el id / historial).
-            await tx.stockMovement.update({
-              where: { id: existing.id },
-              data: { quantity: t.qty, type: t.type, notes: t.note },
-            });
-          } else if (t.qty !== 0) {
-            await tx.stockMovement.create({
-              data: {
-                productId: item.productId,
-                type: t.type,
-                quantity: t.qty,
-                notes: t.note,
-                userId,
-                userName,
-                dailyInventoryItemId: item.id,
-                source: t.source,
-              },
-            });
-          }
+      // Movimientos que deja el cierre. Recerrar edita los del cierre anterior (preserva el id y
+      // el historial) en lugar de duplicarlos.
+      const toCreate: Prisma.StockMovementCreateManyInput[] = [];
+      const toEdit: { id: string; quantity: number; type: string; notes: string }[] = [];
+      const record = (item: { id: string; productId: string }, source: string, type: string, quantity: number, notes: string) => {
+        const existing = autoByKey.get(`${item.id}:${source}`);
+        if (existing) toEdit.push({ id: existing.id, quantity, type, notes });
+        else if (quantity !== 0) {
+          toCreate.push({ productId: item.productId, type, quantity, notes, userId, userName, dailyInventoryItemId: item.id, source });
         }
+      };
+
+      for (const { item, e, x, residual, entryReason, entryTime } of computed) {
+        const day = `inventario diario ${inventory.date}`;
+        record(item, "daily_nr_entry", "ENTRY", e,
+          `Entrada no registrada — ${day}` + (e > 0 ? `. Hora: ${entryTime}. Motivo: ${entryReason}` : ""));
+        record(item, "daily_nr_exit", "EXIT", roundQty(-x), `Salida no registrada — ${day}`);
+        record(item, "daily_close_adjust", "ADJUSTMENT", residual, `Ajuste por diferencia residual — ${day}`);
       }
 
-      // Ítems de botella: persistir snapshot en el item y reflejarlo en el producto.
-      // Si el estado enviado cambia el stock, queda un ADJUSTMENT con el delta
-      // (source "daily_close_bottle") — ningún cambio de stock sin rastro. Al
-      // recerrar se EDITA ese movimiento en vez de duplicarlo (mismo patrón que
-      // los ítems numéricos).
-      for (const fc of finalCounts) {
-        if (!bottleProductIds.has(fc.productId)) continue;
-        const item = inventory.items.find((i) => i.productId === fc.productId);
-        if (!item) continue;
+      // Botellas: si el estado contado cambia el stock, queda un ADJUSTMENT con la diferencia.
+      const bottles = finalCounts.flatMap((fc) => {
+        const item = bottleProductIds.has(fc.productId) && inventory.items.find((i) => i.productId === fc.productId);
+        if (!item) return [];
         const level = isBottleLevel(fc.bottleLevel) ? fc.bottleLevel : null;
         const reserve = fc.reserveBottles ?? 0;
-        const { quantity: qty, reserve: newReserve, newStock } = planBottleClose({ level, reserve }, stockOf(item));
-        const existing = autoByKey.get(`${item.id}:daily_close_bottle`);
-        const note = `Cierre inventario diario ${inventory.date}: nivel ${level ?? "sin botella"}, reserva ${reserve}`;
-
-        if (existing) {
-          await tx.stockMovement.update({
-            where: { id: existing.id },
-            data: { quantity: qty, notes: note },
-          });
-        } else if (qty !== 0) {
-          await tx.stockMovement.create({
-            data: {
-              productId: fc.productId,
-              type: "ADJUSTMENT",
-              quantity: qty,
-              notes: note,
-              userId,
-              userName,
-              dailyInventoryItemId: item.id,
-              source: "daily_close_bottle",
-            },
-          });
-        }
-
-        await tx.dailyInventoryItem.update({
-          where: { id: item.id },
-          data: { bottleLevel: level, reserveBottles: reserve },
-        });
-        await tx.product.update({
-          where: { id: fc.productId },
-          data: { bottleLevel: level, reserveBottles: newReserve, currentStock: newStock },
-        });
+        return [{ item, level, reserve, plan: planBottleClose({ level, reserve }, stockOf(item)) }];
+      });
+      for (const { item, level, reserve, plan } of bottles) {
+        record(item, "daily_close_bottle", "ADJUSTMENT", plan.quantity,
+          `Cierre inventario diario ${inventory.date}: nivel ${level ?? "sin botella"}, reserva ${reserve}`);
       }
+
+      if (toCreate.length > 0) await tx.stockMovement.createMany({ data: toCreate });
+      await bulkUpdate(tx, "StockMovement", ["quantity", "type", "notes"], toEdit);
+
+      await bulkUpdate(tx, "DailyInventoryItem",
+        ["finalCount", "unregisteredEntry", "unregisteredExit", "unregEntryReason", "unregEntryTime"],
+        computed.map((c) => ({
+          id: c.item.id, finalCount: c.finalCount, unregisteredEntry: c.e, unregisteredExit: c.x,
+          unregEntryReason: c.e > 0 ? c.entryReason : null, unregEntryTime: c.e > 0 ? c.entryTime : null,
+        })));
+      await bulkUpdate(tx, "Product", ["currentStock"], computed.map((c) => ({ id: c.item.productId, currentStock: c.newStock })));
+
+      // Shots/copeo: solo Licores y Vinos (única subcategoría elegible).
+      const eligible = computed.filter((c) => c.shotsCopeoEligible);
+      await bulkUpdate(tx, "DailyInventoryItem", ["shotsCopeo"], eligible.map((c) => ({ id: c.item.id, shotsCopeo: c.shotsCopeo })));
+      await bulkUpdate(tx, "Product", ["shotsCopeo"], eligible.map((c) => ({ id: c.item.productId, shotsCopeo: c.shotsCopeo })));
+
+      await bulkUpdate(tx, "DailyInventoryItem", ["bottleLevel", "reserveBottles"],
+        bottles.map((b) => ({ id: b.item.id, bottleLevel: b.level, reserveBottles: b.reserve })));
+      await bulkUpdate(tx, "Product", ["bottleLevel", "reserveBottles", "currentStock"],
+        bottles.map((b) => ({ id: b.item.productId, bottleLevel: b.level, reserveBottles: b.plan.reserve, currentStock: b.plan.newStock })));
 
       await tx.dailyInventory.update({
         where: { id },
@@ -651,13 +604,9 @@ export async function DELETE(
         select: { id: true, currentStock: true },
       });
       const stock = new Map(products.map((p) => [p.id, p.currentStock]));
-      for (const adj of adjustments) {
-        if (adj.quantity === 0) continue;
-        await tx.product.update({
-          where: { id: adj.productId },
-          data: { currentStock: roundQty((stock.get(adj.productId) ?? 0) - adj.quantity) },
-        });
-      }
+      await bulkUpdate(tx, "Product", ["currentStock"], adjustments
+        .filter((adj) => adj.quantity !== 0)
+        .map((adj) => ({ id: adj.productId, currentStock: roundQty((stock.get(adj.productId) ?? 0) - adj.quantity) })));
       // dailyInventoryItemId no tiene FK en cascada en StockMovement: limpiar
       // explícitamente los movimientos de apertura antes de borrar la jornada.
       await tx.stockMovement.deleteMany({ where: { dailyInventoryItemId: { in: itemIds }, source: "daily_open_adjust" } });

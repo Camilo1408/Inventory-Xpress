@@ -11,7 +11,10 @@ export default async function MovimientosPage() {
 
   const products = await prisma.product.findMany({
     where: { active: true },
-    include: { category: { select: { name: true, slug: true } } },
+    select: {
+      id: true, name: true, unit: true, currentStock: true, minStock: true, bottleLevel: true, reserveBottles: true,
+      category: { select: { name: true, slug: true } },
+    },
     orderBy: [{ category: { sortOrder: "asc" } }, { name: "asc" }],
   });
 

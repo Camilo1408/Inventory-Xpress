@@ -19,13 +19,13 @@ export default async function AlertasPage() {
 
   const [numericProducts, bottleProducts] = await Promise.all([
     prisma.product.findMany({
-      where: { active: true, minStock: { gt: 0 } },
-      include: { category: catInclude },
+      where: { active: true, minStock: { gt: 0 }, currentStock: { lte: prisma.product.fields.minStock } },
+      select: { id: true, name: true, unit: true, currentStock: true, minStock: true, category: catInclude },
       orderBy: [{ category: { parent: { sortOrder: "asc" } } }, { category: { sortOrder: "asc" } }, { name: "asc" }],
     }),
     prisma.product.findMany({
       where: { active: true, bottleLevel: { not: null } },
-      include: { category: catInclude },
+      select: { id: true, name: true, bottleLevel: true, reserveBottles: true, alertBottleLevel: true, category: catInclude },
       orderBy: [{ category: { parent: { sortOrder: "asc" } } }, { category: { sortOrder: "asc" } }, { name: "asc" }],
     }),
   ]);
@@ -37,9 +37,7 @@ export default async function AlertasPage() {
       : { root: cat.name, sub: cat.name };
   }
 
-  const alerts = numericProducts
-    .filter((p) => p.currentStock <= p.minStock)
-    .map((p) => {
+  const alerts = numericProducts.map((p) => {
       const { root, sub } = catNames(p.category);
       return {
         id: p.id,
@@ -48,7 +46,7 @@ export default async function AlertasPage() {
         currentStock: p.currentStock,
         minStock: p.minStock,
         deficit: roundQty(p.minStock - p.currentStock),
-        quantityToOrder: p.minStock * 2 - p.currentStock,
+        quantityToOrder: roundQty(p.minStock * 2 - p.currentStock),
         rootCategory: root,
         subCategory: sub,
       };

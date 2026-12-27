@@ -3,6 +3,7 @@ import { prisma } from "@/lib/db";
 import { canViewDailyCategory, canOpenDailyCategory } from "@/lib/permissions";
 import { isBottleTrackedSlug, isBottleLevel, isShotsCopeoTrackedSlug } from "@/lib/bottle";
 import { audit, auditInTx } from "@/lib/audit";
+import { bulkUpdate } from "@/lib/bulk-update";
 import { isPrismaError } from "@/lib/http-error";
 import { roundQty } from "@/lib/quantity";
 import { writeTx } from "@/lib/write-tx";
@@ -161,6 +162,9 @@ export async function POST(req: NextRequest) {
 
   // Todos los productos deben pertenecer a esta categoría raíz (no mezclar categorías).
   const allBelong = items.every((i) => loaded.productIds.has(i.productId));
+  if (new Set(items.map((i) => i.productId)).size !== items.length) {
+    return NextResponse.json({ error: "Hay productos repetidos en el conteo" }, { status: 400 });
+  }
   if (!allBelong) {
     return NextResponse.json({ error: "Hay productos que no pertenecen a esta categoría" }, { status: 400 });
   }
@@ -214,32 +218,32 @@ export async function POST(req: NextRequest) {
       // historial global. Se compara contra el stock de INICIO del día (no el actual):
       // los movimientos ya registrados hoy entran al esperado por su cuenta.
       const opening = await openingStocks(inventory.items.map((i) => i.productId), date, tx);
-      for (const item of inventory.items) {
-        if (isBottleTrackedSlug(loaded.slugByProduct.get(item.productId))) continue; // ítems de botella no tocan stock
-        const delta = roundQty(item.initialCount - (opening.get(item.productId) ?? item.product.currentStock));
-        if (delta === 0) continue;
+      const adjusted = inventory.items
+        .filter((i) => !isBottleTrackedSlug(loaded.slugByProduct.get(i.productId))) // las botellas no tocan stock
+        .map((item) => ({ item, delta: roundQty(item.initialCount - (opening.get(item.productId) ?? item.product.currentStock)) }))
+        .filter(({ delta }) => delta !== 0);
 
-        const userNote = noteByProduct.get(item.productId);
-        const note =
-          `Corrección de conteo inicial respecto al inventario anterior — inventario diario ${date}` +
-          (userNote ? `. ${userNote}` : "");
-
-        await tx.stockMovement.create({
-          data: {
-            productId: item.productId,
-            type: "ADJUSTMENT",
-            quantity: delta,
-            notes: note,
-            userId,
-            userName,
-            dailyInventoryItemId: item.id,
-            source: "daily_open_adjust",
-          },
+      if (adjusted.length > 0) {
+        await tx.stockMovement.createMany({
+          data: adjusted.map(({ item, delta }) => {
+            const userNote = noteByProduct.get(item.productId);
+            return {
+              productId: item.productId,
+              type: "ADJUSTMENT",
+              quantity: delta,
+              notes:
+                `Corrección de conteo inicial respecto al inventario anterior — inventario diario ${date}` +
+                (userNote ? `. ${userNote}` : ""),
+              userId,
+              userName,
+              dailyInventoryItemId: item.id,
+              source: "daily_open_adjust",
+            };
+          }),
         });
-        await tx.product.update({
-          where: { id: item.productId },
-          data: { currentStock: roundQty(item.product.currentStock + delta) },
-        });
+        await bulkUpdate(tx, "Product", ["currentStock"], adjusted.map(({ item, delta }) => ({
+          id: item.productId, currentStock: roundQty(item.product.currentStock + delta),
+        })));
       }
 
       await auditInTx(tx, {

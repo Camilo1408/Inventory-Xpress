@@ -105,7 +105,7 @@ export default async function AuditoriaPage({
       take: limit,
     }),
     prisma.auditLog.count({ where }),
-    prisma.auditLog.findMany({ distinct: ["userName"], select: { userName: true } }),
+    prisma.auditLog.groupBy({ by: ["userName"] }),
     // Directorio de usuarios con acceso a inventario (modo standalone: tabla User).
     // En modo integrado esta tabla está vacía y los usuarios vienen del JWT de Nómina.
     prisma.user.findMany({ where: { active: true }, select: { name: true, username: true } }),

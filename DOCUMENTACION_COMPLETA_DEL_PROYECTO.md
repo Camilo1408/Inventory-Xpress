@@ -454,6 +454,42 @@ Role     1─N User              (customRole; solo standalone)
 - **Clientes ya en marcha:** scripts idempotentes `prisma/turso-migrate-*.mjs`, siempre **antes**
   de desplegar el código que los necesita. Cada uno documenta su reversa en la cabecera.
   `turso-migrate-login-throttle.mjs` crea `LoginThrottle` (solo hace falta en standalone).
+  `turso-migrate-indices.mjs` cambia los índices de movimientos y jornadas (`--revertir` los deja
+  como estaban); el código funciona sin ella, solo más lento.
+
+### 12.5 Rendimiento e índices
+
+Medido en local con 2 000 productos y 500 000 movimientos (`scripts/perf/`), build de producción.
+Milisegundos en la mediana. No incluye el viaje de red a Turso.
+
+| Pantalla | Antes | Después |
+|---|---|---|
+| Inventario diario | 918 | 84 |
+| Reporte completo (API) | 3 430 | 309 |
+| Reporte del mes (API) | 299 | 177 |
+| Auditoría | 251 | 80 |
+| Productos | 146 | 99 |
+| Movimientos | 132 | 72 |
+| Alertas | 112 | 51 |
+| Panel | 58 | 37 |
+
+| Índice | Consulta que lo justifica | Antes | Después |
+|---|---|---|---|
+| `StockMovement(productId, createdAt, source, type, quantity)` | stock de apertura de una jornada | 1 246 ms | 10 ms |
+| (el mismo) | movimientos del día de una jornada | 1 193 ms | 12 ms |
+| (el mismo) | sumas del reporte completo | 5 634 ms | 509 ms |
+| `DailyInventoryItem(productId)` | jornadas de un producto | 78,7 ms | 0,1 ms |
+
+Se retiran `StockMovement(productId)` y `DailyInventoryItem(dailyInventoryId)`: otro índice empieza
+por la misma columna.
+
+Reglas para no perderlo: las sumas y los filtros van en SQL; una pantalla pide con `select` solo lo
+que usa, porque todo viaja al navegador; y en una transacción se escribe en bloque (`createMany`,
+`bulkUpdate` de `src/lib/bulk-update.ts`), nunca una consulta por producto. Cerrar 89 productos
+pasó de 279 consultas a 15 y abrirlos de 101 a 13; lo vigila `daily-bulk.db.test.ts`.
+
+Productos, Movimientos e Inventario diario siguen enviando el catálogo completo: con 2 000
+productos responden en menos de 100 ms, así que paginarlos no se justifica todavía.
 
 ## 13. Módulos principales
 

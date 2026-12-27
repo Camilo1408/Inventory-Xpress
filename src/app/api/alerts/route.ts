@@ -17,15 +17,13 @@ export async function GET(req: Request) {
   const products = await prisma.product.findMany({
     where: {
       active: true,
-      minStock: { gt: 0 },
+      minStock: { gt: 0 }, currentStock: { lte: prisma.product.fields.minStock },
       ...(categoryId && { categoryId }),
     },
     include: { category: { select: { name: true } } },
   });
 
-  const alerts = products
-    .filter((p) => p.currentStock <= p.minStock)
-    .map((p) => ({
+  const alerts = products.map((p) => ({
       product: { id: p.id, name: p.name, unit: p.unit },
       currentStock: p.currentStock,
       minStock: p.minStock,
