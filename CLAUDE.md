@@ -123,6 +123,10 @@ concede por rol/clave global.
 revocársela); en standalone viene en el preset de ADMIN y es revocable desde la UI de roles.
 Ver `docs/nomina-spec-permiso-movements-edit.md`.
 
+**Los respaldos por rol exigen acceso vigente** (`isAdminRole` incluye `canAccessInventory`): un
+ADMIN desactivado conserva su rol en la sesión y no debe operar nada. Cada página del panel
+empieza con `requirePageSession()` (`src/lib/page-guard.ts`).
+
 **Descartar/editar el conteo inicial de una jornada ABIERTA** se gobierna por la clave
 `:edit` de la categoría (misma que "Reabrir/editar"), vía `canDailyCategory(user, slug,
 "edit")` — no por un gate de rol aparte. Cualquiera con "Reabrir/editar" de la categoría
@@ -193,6 +197,8 @@ y a `.env.example`; `env.test.ts` lo exige.
    nueva que mueva stock agrega ahí su caso, con la comprobación `expectLedger` (stock = partida + Σ movimientos).
 3. **No crear tabla de usuarios en modo integrated.** `userId` y `userName` en movimientos son strings copiados del JWT, no foreign keys.
 4. **Verificar permisos explícitamente en cada API route** — el proxy no protege llamadas directas a `/api`.
+   Toda ruta nueva se declara en `src/test/route-matrix.ts` con los roles que admite; sin eso la
+   prueba falla. Corre en los dos modos: 401 sin sesión y 403 sin permiso.
    **Todo cuerpo pasa por Zod:** `parseBody(req, schema)` de `@/lib/api-body` (nunca
    `await req.json() as {...}`, que no valida). El schema fija los tipos; las reglas de negocio
    y sus mensajes siguen en la ruta. `src/app/api/__tests__/api-contract.test.ts` lo exige.

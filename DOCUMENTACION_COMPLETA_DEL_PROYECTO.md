@@ -815,6 +815,10 @@ Retención de **180 días** (6 meses); ver §21.
     archivo (JPEG, PNG, WebP o GIF; SVG no), nunca del `Content-Type` declarado, y la lectura se
     corta al pasar de 5 MB.
 
+11. **Matriz ruta × rol** (`src/test/route-matrix.ts`): cada método de cada ruta declara qué roles
+    admite y la prueba lo comprueba en los dos modos, con un usuario sin sesión y uno desactivado.
+    Una ruta sin declarar hace fallar el CI. Las páginas usan `requirePageSession()`.
+
 ## 21. Auditabilidad y trazabilidad
 
 - Módulo `src/lib/audit.ts` + tabla `AuditLog` + panel `/auditoria`.

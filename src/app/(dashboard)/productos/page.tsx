@@ -1,6 +1,5 @@
-import { auth } from "@/lib/auth";
+import { requirePageSession } from "@/lib/page-guard";
 import { prisma } from "@/lib/db";
-import { redirect } from "next/navigation";
 import Link from "next/link";
 import { Plus } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -8,8 +7,7 @@ import { ProductTable } from "@/components/products/product-table";
 import { canCreateProducts, canEditProducts, canDeleteProducts, canHardDeleteProducts } from "@/lib/permissions";
 
 export default async function ProductosPage() {
-  const session = await auth();
-  if (!session) redirect("/login");
+  const session = await requirePageSession();
 
   const [products, rootCategories] = await Promise.all([
     prisma.product.findMany({

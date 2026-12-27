@@ -1,5 +1,4 @@
-import { auth } from "@/lib/auth";
-import { redirect } from "next/navigation";
+import { requirePageSession } from "@/lib/page-guard";
 import { DashboardShell } from "@/components/layout/dashboard-shell";
 import { canManageCategories, canManageUsers, canViewAudit, canViewReports, canDoStockCount, can, INV } from "@/lib/permissions";
 import { config } from "@/lib/config";
@@ -10,8 +9,7 @@ export default async function DashboardLayout({
 }: {
   children: React.ReactNode;
 }) {
-  const session = await auth();
-  if (!session) redirect("/login");
+  const session = await requirePageSession();
 
   // Consulta compartida (cacheada por petición) con el dashboard: no se repite.
   const alertProducts = await getNumericAlertProducts().catch(() => []);

@@ -1,4 +1,4 @@
-import { auth } from "@/lib/auth";
+import { requirePageSession } from "@/lib/page-guard";
 import { prisma } from "@/lib/db";
 import { redirect } from "next/navigation";
 import { Prisma } from "@/generated/prisma";
@@ -57,8 +57,7 @@ export default async function AuditoriaPage({
     page?: string; q?: string; user?: string; action?: string; result?: string; from?: string; to?: string;
   }>;
 }) {
-  const session = await auth();
-  if (!session) redirect("/login");
+  const session = await requirePageSession();
   if (!canViewAudit(session.user)) redirect("/");
 
   // Mantener la tabla acotada a 6 meses en cada visita al panel.

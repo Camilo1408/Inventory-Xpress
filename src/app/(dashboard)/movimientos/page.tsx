@@ -1,6 +1,5 @@
-import { auth } from "@/lib/auth";
+import { requirePageSession } from "@/lib/page-guard";
 import { prisma } from "@/lib/db";
-import { redirect } from "next/navigation";
 import Link from "next/link";
 import { Button } from "@/components/ui/button";
 import { History } from "lucide-react";
@@ -8,8 +7,7 @@ import { MovementForm } from "@/components/movements/movement-form";
 import { canAdjustStock } from "@/lib/permissions";
 
 export default async function MovimientosPage() {
-  const session = await auth();
-  if (!session) redirect("/login");
+  const session = await requirePageSession();
 
   const products = await prisma.product.findMany({
     where: { active: true },

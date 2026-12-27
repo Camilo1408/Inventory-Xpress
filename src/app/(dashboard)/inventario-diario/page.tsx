@@ -1,4 +1,4 @@
-import { auth } from "@/lib/auth";
+import { requirePageSession } from "@/lib/page-guard";
 import { prisma } from "@/lib/db";
 import { redirect } from "next/navigation";
 import Link from "next/link";
@@ -27,8 +27,7 @@ export default async function InventarioDiarioPage({
 }: {
   searchParams: Promise<{ date?: string; categoria?: string }>;
 }) {
-  const session = await auth();
-  if (!session) redirect("/login");
+  const session = await requirePageSession();
   if (!config.features.dailyInventory) redirect("/");
 
   const resolved = await searchParams;

@@ -1,12 +1,11 @@
-import { auth } from "@/lib/auth";
+import { requirePageSession } from "@/lib/page-guard";
 import { prisma } from "@/lib/db";
 import { redirect } from "next/navigation";
 import { canManageCategories } from "@/lib/permissions";
 import { CategoriasClient } from "./categorias-client";
 
 export default async function CategoriasPage() {
-  const session = await auth();
-  if (!session) redirect("/login");
+  const session = await requirePageSession();
   if (!canManageCategories(session.user)) redirect("/");
 
   const categories = await prisma.category.findMany({

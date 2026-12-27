@@ -97,7 +97,7 @@ export function canReopenDailyInventory(user: SessionUser): boolean {
  */
 export function canEditMovements(user: SessionUser): boolean {
   if (can(user, INV.MOVEMENTS_EDIT)) return true;
-  return user.role === "PROPRIETARY" || user.role === "SUPERADMIN";
+  return isAdminRole(user) && user.role !== "ADMIN";
 }
 
 /** Ver reportes de inventario. */
@@ -181,9 +181,13 @@ export const canCloseDailyCategory = (u: SessionUser, slug: string) => canDailyC
 export const canEditDailyCategory  = (u: SessionUser, slug: string) => canDailyCategory(u, slug, "edit");
 export const canViewDailyHistory   = (u: SessionUser, slug: string) => canDailyCategory(u, slug, "history");
 
-/** ¿Es un rol administrativo? Usado para gates del módulo de auditoría. */
+/**
+ * ¿Es un rol administrativo con acceso vigente? Base de todos los respaldos por rol. El rol
+ * solo no basta: un ADMIN desactivado, o sin acceso al inventario, conserva su rol en la
+ * sesión y no debe poder operar nada.
+ */
 export function isAdminRole(user: SessionUser): boolean {
-  return ADMIN_ROLES.includes(user.role);
+  return canAccessInventory(user) && ADMIN_ROLES.includes(user.role);
 }
 
 // Descartar una jornada ABIERTA o corregir su conteo inicial se gobierna por el

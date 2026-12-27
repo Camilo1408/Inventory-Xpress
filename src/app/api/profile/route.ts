@@ -4,6 +4,7 @@ import { prisma } from "@/lib/db";
 import bcrypt from "bcryptjs";
 import { hashPassword, passwordField, passwordProblem } from "@/lib/password";
 import { config } from "@/lib/config";
+import { canAccessInventory } from "@/lib/permissions";
 import { z } from "zod";
 import { parseBody } from "@/lib/api-body";
 
@@ -24,6 +25,7 @@ export async function PATCH(req: Request) {
 
   const session = await auth();
   if (!session) return NextResponse.json({ error: "No autorizado" }, { status: 401 });
+  if (!canAccessInventory(session.user)) return NextResponse.json({ error: "Sin permiso" }, { status: 403 });
 
   const parsed = await parseBody(req, profileSchema);
   if (!parsed.ok) return parsed.response;

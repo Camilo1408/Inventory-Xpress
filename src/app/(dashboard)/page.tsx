@@ -1,6 +1,5 @@
-import { auth } from "@/lib/auth";
+import { requirePageSession } from "@/lib/page-guard";
 import { prisma } from "@/lib/db";
-import { redirect } from "next/navigation";
 import Link from "next/link";
 import { Package, Bell, TrendingUp, TrendingDown } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
@@ -10,8 +9,7 @@ import { getNumericAlertProducts } from "@/lib/alert-data";
 import { businessToday, businessDayStart } from "@/lib/dates";
 
 export default async function DashboardPage() {
-  const session = await auth();
-  if (!session) redirect("/login");
+  const session = await requirePageSession();
 
   // Inicio del día operativo en la zona del negocio (el servidor corre en UTC).
   const today = businessDayStart(businessToday());

@@ -1,6 +1,5 @@
-import { auth } from "@/lib/auth";
+import { requirePageSession } from "@/lib/page-guard";
 import { prisma } from "@/lib/db";
-import { redirect } from "next/navigation";
 import { Badge } from "@/components/ui/badge";
 import { formatDate, formatStock } from "@/lib/utils";
 import { canEditMovements } from "@/lib/permissions";
@@ -11,8 +10,7 @@ export default async function HistorialPage({
 }: {
   searchParams: Promise<{ page?: string; type?: string; productId?: string }>;
 }) {
-  const session = await auth();
-  if (!session) redirect("/login");
+  const session = await requirePageSession();
 
   const { page: pageStr, type, productId } = await searchParams;
   const page = parseInt(pageStr ?? "1");

@@ -1,12 +1,10 @@
-import { auth } from "@/lib/auth";
+import { requirePageSession } from "@/lib/page-guard";
 import { prisma } from "@/lib/db";
-import { redirect } from "next/navigation";
 import { needsRestock, isBottleLevel, bottleLevelMeta, isBottleTrackedSlug } from "@/lib/bottle";
 import { AlertasClient } from "./alertas-client";
 
 export default async function AlertasPage() {
-  const session = await auth();
-  if (!session) redirect("/login");
+  await requirePageSession();
 
   const catInclude = {
     select: {

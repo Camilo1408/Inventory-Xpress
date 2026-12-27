@@ -1,12 +1,11 @@
-import { auth } from "@/lib/auth";
+import { requirePageSession } from "@/lib/page-guard";
 import { prisma } from "@/lib/db";
 import { redirect } from "next/navigation";
 import { canCreateProducts } from "@/lib/permissions";
 import { ProductForm } from "@/components/products/product-form";
 
 export default async function NuevoProductoPage() {
-  const session = await auth();
-  if (!session) redirect("/login");
+  const session = await requirePageSession();
   if (!canCreateProducts(session.user)) redirect("/productos");
 
   const categories = await prisma.category.findMany({
