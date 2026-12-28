@@ -815,6 +815,12 @@ Con ≥1 botella en reserva **no** alerta. Un producto sin nivel registrado (`nu
   `ADJUSTMENT` con el delta y `source: daily_close_bottle`; al recerrar ese movimiento se
   **edita** (idempotencia, igual que en los ítems numéricos). Ningún cambio de stock queda
   sin rastro.
+- **Jornada pasada con otra posterior (RN-I09):** el conteo más reciente manda. Abrir, corregir el
+  conteo inicial, cerrar, reabrir y volver a cerrar, o descartar una jornada de un día anterior
+  arregla su historial, pero **no cambia el stock** de los productos que una jornada posterior ya
+  contó. La diferencia se compensa en esa jornada: en su ajuste de apertura o, si es un licor por
+  botella, en el de su cierre (`src/lib/later-dailies.ts`). Un licor solo se considera contado
+  cuando la jornada posterior se cerró. Los productos sin conteo posterior sí quedan en el corregido.
 - El formulario de cierre pre-llena las botellas con el **estado vivo del producto**, no con
   el snapshot de la apertura.
 

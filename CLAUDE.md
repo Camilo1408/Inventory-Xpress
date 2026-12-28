@@ -216,6 +216,8 @@ y a `.env.example`; `env.test.ts` lo exige.
    nunca una consulta por producto: Turso corta las transacciones de más de ~5 s.
    Toda cantidad se redondea a 3 decimales con `roundQty` (`src/lib/quantity.ts`) al entrar
    (`quantityField`), al sumar y al guardar; nunca compares cantidades sin redondear.
+   Una jornada pasada nunca cambia el stock que otra posterior ya contó (RN-I09): usa `laterDailies` y
+   `compensateLater` de `src/lib/later-dailies.ts`. Lo vigila `past-daily.db.test.ts`.
    Lo vigilan `movements.db.test.ts` y `daily-inventory.db.test.ts` (reglas RN-I01 a RN-I08): toda ruta
    nueva que mueva stock agrega ahí su caso, con la comprobación `expectLedger` (stock = partida + Σ movimientos).
 3. **No crear tabla de usuarios en modo integrated.** `userId` y `userName` en movimientos son strings copiados del JWT, no foreign keys.
