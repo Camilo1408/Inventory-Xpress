@@ -16,6 +16,7 @@
 import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync, rmSync } from "node:fs";
 import { createClient } from "@libsql/client";
+import { restoreLocal } from "./lib/dump.mjs";
 
 const file = process.argv[2];
 const keep = process.argv.includes("--conservar");
@@ -31,7 +32,7 @@ if (!process.env.SIMULACRO_COPIA) {
   if (existsSync(target)) fail(`Ya existe ${target}: muévela o bórrala antes`);
   const child = spawnSync(process.execPath, process.argv.slice(1), { stdio: "inherit", env: { ...process.env, SIMULACRO_COPIA: target } });
   if (!keep || child.status !== 0) {
-    for (const suffix of ["", "-wal", "-shm"]) rmSync(target + suffix, { force: true, maxRetries: 5, retryDelay: 200 });
+    for (const suffix of ["", "-wal", "-shm", "-journal"]) rmSync(target + suffix, { force: true, maxRetries: 5, retryDelay: 200 });
   }
   process.exit(child.status ?? 1);
 }
@@ -46,7 +47,8 @@ const one = async (q) => Object.values((await db.execute(q)).rows[0] ?? {})[0];
 const problems = [];
 try {
   const started = Date.now();
-  await db.executeMultiple(sql);
+  console.log("Restaurando la copia…");
+  await restoreLocal(db, sql);
   console.log(`Restaurado en ${((Date.now() - started) / 1000).toFixed(1)} s`);
 
   for (const [table, rows] of expected) {

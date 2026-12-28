@@ -59,6 +59,9 @@ jobs:
       - name: Pruebas con cobertura (Vitest)
         run: pnpm test:coverage
 
+      - name: Volcado y restauración de backups
+        run: node scripts/test-dump.mjs
+
       - name: Build de producción
         run: pnpm build
 

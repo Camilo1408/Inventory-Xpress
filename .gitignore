@@ -42,6 +42,7 @@ yarn-error.log*
 *.db
 *.db-shm
 *.db-wal
+*.db-journal
 
 # Backups de BD generados localmente (los reales viven como artifacts de Actions)
 /backups/
