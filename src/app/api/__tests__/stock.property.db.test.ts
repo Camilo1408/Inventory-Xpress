@@ -21,8 +21,9 @@ import { PATCH as patchDaily, DELETE as discardDaily } from "../daily-inventory/
 
 const INITIAL = 10;
 const next = (method: string, body: unknown) => new NextRequest(jsonRequest(method, body, "http://localhost/api/x"));
-const count = fc.double({ min: 0, max: 30, noNaN: true }).map(roundQty);
-const signed = fc.double({ min: -30, max: 30, noNaN: true }).map(roundQty);
+// Enteros de gramos: `fc.double` daba casi siempre valores mínimos, que la ruta rechaza por inválidos.
+const count = fc.integer({ min: 0, max: 30_000 }).map((g) => g / 1000);
+const signed = fc.integer({ min: -30_000, max: 30_000 }).map((g) => g / 1000);
 
 const command = fc.oneof(
   { weight: 5, arbitrary: fc.record({ op: fc.constant("move" as const), type: fc.constantFrom("ENTRY", "EXIT", "ADJUSTMENT"), quantity: signed }) },
@@ -59,7 +60,7 @@ async function run(c: Command): Promise<Response | null> {
 
 afterAll(() => prisma.$disconnect());
 
-it("cualquier secuencia: stock = inicial + Σ movimientos; ningún movimiento lo vuelve negativo; cerrar lo deja en el conteo", async () => {
+it("cualquier secuencia: stock = inicial + Σ movimientos; ningún movimiento ni conteo lo vuelve negativo; cerrar lo deja en el conteo", async () => {
   const seen = new Map<string, number>();
   await fc.assert(
     fc.asyncProperty(fc.array(command, { minLength: 4, maxLength: 20 }), async (commands) => {
@@ -79,9 +80,9 @@ it("cualquier secuencia: stock = inicial + Σ movimientos; ningún movimiento lo
         const { _sum } = await prisma.stockMovement.aggregate({ _sum: { quantity: true } });
         expect(stock, JSON.stringify(c)).toBe(roundQty(INITIAL + (_sum.quantity ?? 0)));
         if (!res.ok) expect(stock, `rechazada: ${JSON.stringify(c)}`).toBe(before);
-        // Abrir, corregir el inicial o descartar sin cierre previo sí pueden dejarlo negativo si el conteo
-        // contradice los movimientos ya registrados del día (ver DOCUMENTACION §25).
-        if (["move", "correct", "remove"].includes(c.op) && stock < 0) expect(stock).toBeGreaterThanOrEqual(before);
+        // Solo descartar una jornada sin cierre previo puede dejarlo negativo (ver DOCUMENTACION §25).
+        if (c.op !== "discard" && stock < 0) expect(stock, JSON.stringify(c)).toBeGreaterThanOrEqual(before);
+        if (c.op === "open" && res.ok) expect(stock).toBeGreaterThanOrEqual(0);
         if (c.op === "close" && res.ok) expect(stock).toBe(c.count);
         if (res.ok) seen.set(c.op, (seen.get(c.op) ?? 0) + 1);
         before = stock;

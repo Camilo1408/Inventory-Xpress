@@ -1,8 +1,9 @@
 # Sincronización de permisos de categorías de inventario con Nómina Xpress
 
-> **Qué cambió en el inventario (ya hecho aquí):** ahora el inventario expone y
-> notifica las claves de permiso por categoría. **Falta el lado de Nómina** —este
-> documento dice exactamente qué implementar allí.
+> **Estado: implementado en los dos lados.** El inventario expone y notifica las claves de
+> permiso por categoría; Nómina las recibe (`POST /api/inventory-permissions/sync`), las
+> reconcilia (`src/lib/inventory-sync.ts`) y las emite en la sesión. Este documento queda como
+> el contrato entre los dos sistemas.
 
 ## Contexto
 
@@ -23,7 +24,7 @@
   de la raíz (p. ej. `barra`) cubre todas sus subcategorías (Licores, Cócteles, etc.).
 - Las claves globales del módulo (hoy **13**: `inventory:view`, `inventory:products:*`,
   `inventory:audit:view`, `inventory:movements:edit`, etc.) no cambian con este contrato y
-  ya están todas dadas de alta en Nómina. Lo pendiente es únicamente lo que describe este
+  ya están todas dadas de alta en Nómina. Este contrato cubre únicamente lo que describe este
   documento: las claves **por categoría** (`inventory:daily:<slug>:*`).
 
 ## Lo que el inventario ya ofrece (dos vías)
