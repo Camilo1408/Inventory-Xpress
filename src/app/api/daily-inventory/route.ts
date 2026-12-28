@@ -4,7 +4,7 @@ import { canViewDailyCategory, canOpenDailyCategory } from "@/lib/permissions";
 import { isBottleTrackedSlug, isBottleLevel, isShotsCopeoTrackedSlug } from "@/lib/bottle";
 import { audit, auditInTx } from "@/lib/audit";
 import { bulkUpdate } from "@/lib/bulk-update";
-import { isPrismaError } from "@/lib/http-error";
+import { isUniqueViolation } from "@/lib/http-error";
 import { roundQty } from "@/lib/quantity";
 import { writeTx } from "@/lib/write-tx";
 import { NextRequest, NextResponse } from "next/server";
@@ -263,7 +263,7 @@ async function handlePost(req: NextRequest) {
       });
     });
   } catch (err) {
-    if (isPrismaError(err, "P2002")) {
+    if (isUniqueViolation(err)) {
       return NextResponse.json({ error: "Ya existe un inventario para esta fecha y categoría" }, { status: 409 });
     }
     throw err;

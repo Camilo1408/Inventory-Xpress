@@ -204,6 +204,8 @@ y a `.env.example`; `env.test.ts` lo exige.
    `lockRow`** (toma el turno); si se lee antes, dos peticiones simultáneas ven el mismo stock.
    Para responder un error desde dentro se lanza `HttpError`, que revierte todo. Qué le hace al
    stock cada movimiento manual está en `src/lib/stock.ts`. Lo cuida `concurrency.db.test.ts`.
+   Un valor repetido se detecta con `isUniqueViolation` (`src/lib/http-error.ts`), nunca con `P2002`:
+   Turso responde otro código.
    En una transacción se escribe en bloque (`createMany`, `bulkUpdate` de `src/lib/bulk-update.ts`),
    nunca una consulta por producto: Turso corta las transacciones de más de ~5 s.
    Toda cantidad se redondea a 3 decimales con `roundQty` (`src/lib/quantity.ts`) al entrar

@@ -7,7 +7,7 @@ import { hashPassword, passwordField, passwordProblem } from "@/lib/password";
 import { auditInTx } from "@/lib/audit";
 import { config } from "@/lib/config";
 import { grantError } from "@/lib/delegation";
-import { isPrismaError } from "@/lib/http-error";
+import { isUniqueViolation } from "@/lib/http-error";
 import { z } from "zod";
 import { parseBody } from "@/lib/api-body";
 import { apiRoute } from "@/lib/route-errors";
@@ -91,7 +91,7 @@ async function handlePost(req: Request) {
     });
     return NextResponse.json({ user }, { status: 201 });
   } catch (err) {
-    if (isPrismaError(err, "P2002")) {
+    if (isUniqueViolation(err)) {
       return NextResponse.json({ error: "Ese nombre de usuario ya existe" }, { status: 409 });
     }
     throw err;
