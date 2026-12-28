@@ -1,13 +1,16 @@
-name: Weekly DB Backup (per-cliente) — Inventory Xpress
+name: Backup diario de las bases — Inventory Xpress
 
 on:
   schedule:
-    # Cada domingo a las 03:00 UTC
-    - cron: "0 3 * * 0"
+    # Cada día a las 08:00 UTC (3:00 a. m. en Colombia), con el restaurante cerrado
+    - cron: "0 8 * * *"
   workflow_dispatch: # permite ejecución manual desde GitHub
 
 permissions:
   contents: read
+
+concurrency:
+  group: backup-db
 
 jobs:
   backup:
@@ -73,13 +76,16 @@ jobs:
           echo "Backups cifrados y probados:"
           ls -la backups/
 
-      - name: Subir artefacto cifrado (retención 180 días = ~6 meses)
-        uses: actions/upload-artifact@v4
-        with:
-          name: turso-backups-${{ github.run_id }}
-          path: backups/*.gpg
-          retention-days: 180
-          if-no-files-found: error
+      # Nunca como artefacto: este repositorio es público y cualquiera podría descargarlo.
+      - name: Guardar en el repositorio privado
+        env:
+          BACKUP_REPO_KEY: ${{ secrets.BACKUP_REPO_KEY }}
+        run: bash scripts/store-backup.sh guardar backups "diario/$(date -u '+%Y-%m-%d')"
+
+      - name: Borrar las copias vencidas
+        env:
+          BACKUP_REPO_KEY: ${{ secrets.BACKUP_REPO_KEY }}
+        run: bash scripts/store-backup.sh depurar
 
   notify-failure:
     name: Alerta si el backup o su prueba falla
@@ -96,7 +102,7 @@ jobs:
             const runUrl = `${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}`;
             const title = `⚠️ Backup de BD FALLÓ (run ${context.runId})`;
             const body = [
-              'El workflow **Weekly DB Backup (per-cliente) — Inventory Xpress**',
+              'El workflow **Backup diario de las bases — Inventory Xpress**',
               'falló. Las bases de clientes pueden haber quedado sin respaldo, o un',
               'backup no pasó la prueba de integridad.',
               '',
@@ -106,7 +112,7 @@ jobs:
               '',
               'Qué revisar:',
               '- `DB_TARGETS` (tokens válidos y no rotados/revocados; cubre a todos los clientes active del registro).',
-              '- `BACKUP_GPG_PASSPHRASE` presente.',
+              '- `BACKUP_GPG_PASSPHRASE` y `BACKUP_REPO_KEY` presentes.',
               '- Prueba de integridad: conteos por tabla del dump vs. restauración local.',
               '- Logs del run para ver qué cliente/paso falló (dump, verify o cifrado).',
             ].join('\n');

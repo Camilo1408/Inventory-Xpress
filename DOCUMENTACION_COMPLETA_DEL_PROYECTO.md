@@ -218,7 +218,7 @@ inventario-restaurante/
 │   ├── reconcile-stock.mjs    # Conciliación de stock (solo lectura)
 │   ├── backup-preflight.mjs   # Chequeo registry ↔ DB_TARGETS
 │   └── apply-turso-sql.mjs    # Aplica un .sql a una BD Turso
-├── .github/workflows/backup-db.yml   # Backup semanal per-cliente
+├── .github/workflows/backup-db.yml   # Backup diario per-cliente
 ├── src/
 │   ├── proxy.ts               # Middleware Next.js 16 (gate de sesión y acceso)
 │   ├── app/
@@ -955,10 +955,11 @@ Ver `docs/runbooks/releases-y-multicliente.md` (fuente de verdad). Resumen:
   aplica. Cambiarlos requiere rebuild.
 - **Alta de cliente:** `scripts/provision-client.mjs` + checklist (proyecto Vercel, env
   vars, CNAME/DNS, `clients/registry.json`, secret `TURSO_TOKEN_<SLUG>`).
-- **Backups** (ver `docs/BACKUP.md`): workflow `backup-db.yml` semanal (domingo 03:00 UTC),
-  dump SQL cifrado con GPG/AES-256 por cliente, prueba de integridad automática, retención
-  de 90 días (el máximo de GitHub en un repositorio público), alerta por issue de GitHub ante cualquier fallo. Secrets: `DB_TARGETS` y
-  `BACKUP_GPG_PASSPHRASE`.
+- **Backups** (ver `docs/BACKUP.md`): workflow `backup-db.yml` diario (08:00 UTC, 3:00 a. m. en
+  Colombia), dump SQL cifrado con GPG/AES-256 por cliente y prueba de integridad automática. Las
+  copias se guardan en el repositorio privado `Inventory-Xpress-Backups`: 90 días de diarias y la
+  primera de cada mes por 12 meses. Avisa ante un fallo y también si dejan de llegar. Secrets:
+  `DB_TARGETS`, `BACKUP_GPG_PASSPHRASE` y `BACKUP_REPO_KEY`.
 
 ## 23. Mantenimiento
 

@@ -10,8 +10,8 @@ automática por corrida** y un **chequeo cruzado** con `clients/registry.json`.
 ## Cómo funciona
 
 El workflow [`backup-db.yml`](../.github/workflows/backup-db.yml) corre cada
-**domingo a las 03:00 UTC** (o manualmente desde **Actions → Weekly DB Backup →
-Run workflow**).
+**día a las 08:00 UTC**, las 3:00 a. m. en Colombia (o manualmente desde **Actions → Backup
+diario de las bases → Run workflow**).
 
 1. **Preflight** ([`backup-preflight.mjs`](../scripts/backup-preflight.mjs)):
    verifica que todo cliente `active` de `clients/registry.json` esté en
@@ -24,7 +24,10 @@ Run workflow**).
       contra los esperados (embebidos en el dump). Si no cuadra, falla.
    3. Lo cifra con GPG / AES-256 usando `BACKUP_GPG_PASSPHRASE`.
    4. Borra el `.sql` en claro.
-3. Sube todos los `.gpg` como un artefacto con retención de hasta **90 días**.
+3. Guarda los `.gpg` en el repositorio **privado**
+   [`Inventory-Xpress-Backups`](https://github.com/Camilo1408/Inventory-Xpress-Backups) con
+   [`store-backup.sh`](../scripts/store-backup.sh), cada copia en su propia rama
+   (`diario/AAAA-MM-DD`), y borra las vencidas.
 4. Si **cualquier** paso falla (dump, prueba o cifrado), el job `notify-failure`
    abre un **issue de GitHub** con el detalle.
 
@@ -34,6 +37,11 @@ Run workflow**).
 |--------|-------|
 | `DB_TARGETS` | **JSON array** con una entrada por cliente: `[{ "name": "<slug>", "url": "libsql://...", "token": "..." }]` |
 | `BACKUP_GPG_PASSPHRASE` | Passphrase para cifrar/descifrar los backups |
+| `BACKUP_REPO_KEY` | Llave de despliegue con escritura **solo** en `Inventory-Xpress-Backups` |
+
+Para cambiar `BACKUP_REPO_KEY`: generar otra con `ssh-keygen -t ed25519`, registrar la pública en
+el repositorio privado (Settings → Deploy keys, con *Allow write access*), guardar la privada en
+el secret y borrar la llave anterior.
 
 Ejemplo de `DB_TARGETS` (una línea; incluye demo y cada cliente). El `name` debe
 coincidir con el `slug` de `clients/registry.json`:
@@ -50,10 +58,10 @@ coincidir con el `slug` de `clients/registry.json`:
 
 ## Cuánto duran y cuánto se puede perder
 
-- **90 días.** El workflow pide 180, pero GitHub no guarda artefactos más de 90 días en un
-  repositorio público. Para conservar uno más tiempo, descárgalo.
-- **Hasta 7 días de datos.** El backup es semanal: al restaurar se pierde lo registrado desde el
-  domingo. Turso guarda además su propio historial (Point-in-Time Recovery), cuyo alcance depende
+- **90 días** de copias diarias, más **la primera de cada mes por 12 meses**
+  ([`backup-retention.mjs`](../scripts/backup-retention.mjs)). Las de `antes-de-migrar/` no se
+  borran solas. Si no hay ninguna copia de los últimos 7 días, no se borra nada.
+- **Hasta 1 día de datos.** Al restaurar se pierde lo registrado desde la última madrugada. Turso guarda además su propio historial (Point-in-Time Recovery), cuyo alcance depende
   del plan contratado; en un incidente, revisar primero ahí.
 
 ## Genera la passphrase GPG
@@ -77,10 +85,9 @@ El preflight verifica que ambos estén sincronizados; el próximo run lo respald
 
 ## Restaurar un backup
 
-### 1. Descargar el artefacto
+### 1. Descargar la copia
 
-GitHub: **Actions → Weekly DB Backup → [ejecución] → Artifacts → turso-backups-XXX**.
-Descarga y elige el archivo del cliente: `backup-<cliente>-YYYY-MM-DD.sql.gpg`.
+En el repositorio privado, elegir la rama `diario/AAAA-MM-DD` y descargar el archivo del cliente: `backup-<cliente>-YYYY-MM-DD.sql.gpg`.
 
 ### 2. Descifrar
 
@@ -123,7 +130,7 @@ El header del dump (`-- Tabla: X (N filas)`) indica los conteos esperados por ta
 Comprueba que un backup sirve sin tocar ninguna base remota. Hacerlo dos veces al año y antes de un
 cambio grande. En PowerShell, desde la raíz del repositorio:
 
-1. Descargar el artefacto del último domingo y dejar el `.gpg` del cliente en la carpeta.
+1. Descargar el `.gpg` del cliente desde la última rama `diario/` y dejarlo en la carpeta.
 2. Descifrarlo. Sin `--passphrase`, GPG pide la clave y no queda en el historial:
 
    ```powershell
@@ -145,6 +152,14 @@ cambio grande. En PowerShell, desde la raíz del repositorio:
    ```powershell
    Remove-Item backup.sql
    ```
+
+---
+
+## Aviso si dejan de llegar copias
+
+GitHub apaga los workflows programados de un repositorio público con 60 días sin actividad, y un
+workflow apagado no falla: simplemente no corre. Por eso el repositorio privado tiene su propio
+workflow diario, que falla (y GitHub envía un correo) si no hay copia de hoy ni de ayer.
 
 ---
 

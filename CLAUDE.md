@@ -20,6 +20,8 @@ Sistema web de gestión de inventario para cualquier negocio que maneje insumos 
 - `node scripts/perf/seed-perf.mjs` y `node scripts/perf/measure.mjs` — Base local de volumen
   (2 000 productos, 500 000 movimientos) y tiempos de las pantallas con el build de producción.
 - `node scripts/reconcile-stock.mjs` — Conciliación de stock, solo lectura (`--json` para comparar).
+- Backups: diarios y cifrados, en el repositorio **privado** `Inventory-Xpress-Backups`
+  (`scripts/store-backup.sh`). Este repositorio es público: nunca subir una copia como artefacto.
 - `node scripts/restore-drill.mjs <backup.sql>` — Simulacro de restauración en un archivo temporal.
 - `pnpm docs:pdf` — Regenera `DOCUMENTACION_COMPLETA_DEL_PROYECTO.pdf` y `MANUAL_DE_USUARIO.pdf`
   desde sus `.md` (Chrome o Edge headless; `CHROME_PATH` para otro). Correrlo en el mismo cambio

@@ -73,6 +73,7 @@ jobs:
         env:
           DB_TARGETS: ${{ secrets.DB_TARGETS }}
           PASSPHRASE: ${{ secrets.BACKUP_GPG_PASSPHRASE }}
+          BACKUP_REPO_KEY: ${{ secrets.BACKUP_REPO_KEY }}
           CLIENT: ${{ inputs.cliente }}
           MIGRATION: ${{ inputs.migracion }}
           ACTION: ${{ inputs.accion }}
@@ -85,23 +86,15 @@ jobs:
           echo "::add-mask::$TOKEN"
           echo "::add-mask::$URL"
 
-          # Sin respaldo comprobado no se migra.
+          # Sin respaldo comprobado, y guardado en el repositorio privado, no se migra.
           mkdir -p backups
           SQL="backups/antes-de-${MIGRATION}-${CLIENT}.sql"
           DUMP_URL="$URL" DUMP_TOKEN="$TOKEN" node scripts/db-dump.mjs "$SQL"
           node scripts/db-verify.mjs "$SQL"
           gpg --batch --yes --passphrase "$PASSPHRASE" --symmetric --cipher-algo AES256 --output "$SQL.gpg" "$SQL"
           rm "$SQL"
+          bash scripts/store-backup.sh guardar backups "antes-de-migrar/${CLIENT}-${MIGRATION}-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
 
           ARGS=()
           if [ "$ACTION" = "revertir" ]; then ARGS=(--revertir); fi
           TURSO_DATABASE_URL="$URL" TURSO_AUTH_TOKEN="$TOKEN" node "prisma/turso-migrate-${MIGRATION}.mjs" "${ARGS[@]}"
-
-      - name: Guardar el respaldo cifrado
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: antes-de-migrar-${{ inputs.cliente }}-${{ github.run_id }}
-          path: backups/*.gpg
-          retention-days: 30
-          if-no-files-found: ignore
