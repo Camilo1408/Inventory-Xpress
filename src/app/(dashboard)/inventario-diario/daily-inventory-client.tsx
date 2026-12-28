@@ -18,7 +18,7 @@ import {
   DialogDescription,
 } from "@/components/ui/dialog";
 import { formatStock } from "@/lib/utils";
-import { roundQty } from "@/lib/quantity";
+import { negativeAfterCount, roundQty } from "@/lib/quantity";
 import { BottleLevelSelector, ReserveCounter, BottleLevelBadge, ShotsCopeoToggle, ShotsCopeoBadge } from "@/components/inventario/bottle-level-selector";
 import { ProductJumpSearch, useProductJump, type JumpOption } from "@/components/inventario/product-jump-search";
 import { isBottleTrackedSlug, isBottleLevel, isShotsCopeoTrackedSlug, emptyOpenBottle, type BottleLevel } from "@/lib/bottle";
@@ -312,6 +312,8 @@ interface DiscRow {
   system: number;
   counted: number;
   diff: number;
+  /** Stock con el que quedará el producto si es negativo; null si no lo es. */
+  negative: number | null;
 }
 
 function DiscrepancyDialog({
@@ -359,6 +361,7 @@ function DiscrepancyDialog({
                   </span>
                 </span>
               </div>
+              <NegativeHint stock={r.negative} unit={r.unit} />
               <Input
                 type="text"
                 placeholder="Nota opcional (motivo de la corrección)"
@@ -395,6 +398,16 @@ function TodayMovesHint({ product, block }: { product: Product; block?: boolean 
     <span className={`${block ? "block " : ""}text-[11px] text-blue-600`}>
       Hoy {net > 0 ? "+" : ""}{formatStock(net, product.unit)} en movimientos
     </span>
+  );
+}
+
+// Aviso (no bloquea): el conteo contradice las salidas ya registradas y deja el stock en negativo.
+function NegativeHint({ stock, unit }: { stock: number | null; unit: string }) {
+  if (stock === null) return null;
+  return (
+    <p className="text-xs font-medium text-red-600" role="alert">
+      Con los movimientos ya registrados quedará en {formatStock(stock, unit)}. Revisa el conteo o las salidas.
+    </p>
   );
 }
 
@@ -548,6 +561,7 @@ function CreateView({ date, allProducts, category }: { date: string; allProducts
           system: p.openingStock,
           counted: i.initialCount,
           diff,
+          negative: negativeAfterCount(i.initialCount, p.openingStock, p.currentStock),
         } satisfies DiscRow;
       })
       .filter((r): r is DiscRow => r !== null);
@@ -947,6 +961,11 @@ function OpenView({
     () => new Set(inventory.items.map((i) => i.productId)),
     [inventory.items]
   );
+  const initialByProduct = useMemo(
+    () => new Map(inventory.items.map((i) => [i.productId, i.initialCount])),
+    [inventory.items]
+  );
+  const negativeItems = inventory.items.filter((i) => i.product.currentStock < 0);
   const { highlightedId, jumpTo } = useProductJump();
   const jumpOptions = useMemo<JumpOption[]>(
     () => inventory.items.map((i) => ({ id: i.productId, name: i.product.name, group: categoryName(i.product) })),
@@ -1258,6 +1277,20 @@ function OpenView({
             <p className="text-sm font-semibold text-amber-800">Jornada en curso</p>
             <p className="text-xs text-amber-600 mt-0.5">
               Diligencia los campos por producto. Si dejas vacíos los campos de entrada/salida no registrada, el sistema los calculará automáticamente a partir del conteo real.
+            </p>
+          </div>
+        </div>
+      )}
+
+      {negativeItems.length > 0 && (
+        <div className="bg-red-50 border border-red-200 rounded-lg p-4 flex gap-3" role="status">
+          <AlertTriangle className="w-5 h-5 text-red-600 shrink-0 mt-0.5" />
+          <div>
+            <p className="text-sm font-semibold text-red-800">Stock en negativo</p>
+            <p className="text-xs text-red-700 mt-0.5">
+              {negativeItems.map((i) => `${i.product.name} (${formatStock(i.product.currentStock, i.product.unit)})`).join(", ")}.
+              El conteo inicial no alcanza para las salidas registradas. Revisa ese conteo o esos
+              movimientos; si no, se corregirá con el conteo del cierre.
             </p>
           </div>
         </div>
@@ -1666,8 +1699,10 @@ function OpenView({
           <div className="max-h-[50vh] overflow-y-auto divide-y divide-slate-100 border border-slate-200 rounded-md">
             {numericCategoryProducts.map((p) => {
               const isNew = !itemProductIds.has(p.id);
+              const counted = parseField(editInitialCounts[p.id]) ?? 0;
               return (
-                <div key={p.id} className="flex items-center justify-between gap-3 px-3 py-2.5">
+                <div key={p.id} className="px-3 py-2.5 space-y-1">
+                <div className="flex items-center justify-between gap-3">
                   <span className="text-sm font-medium text-slate-800 flex items-center gap-2 min-w-0">
                     <span className="truncate">{p.name}</span>
                     {isNew && (
@@ -1683,6 +1718,11 @@ function OpenView({
                     }
                     disabled={savingInitial}
                   />
+                </div>
+                <NegativeHint
+                  stock={negativeAfterCount(counted, initialByProduct.get(p.id) ?? p.openingStock, p.currentStock)}
+                  unit={p.unit}
+                />
                 </div>
               );
             })}

@@ -1018,7 +1018,9 @@ Ver `docs/runbooks/releases-y-multicliente.md` (fuente de verdad). Resumen:
   inventario ya expone el endpoint y el webhook).
 - El stock de un producto numérico puede quedar **negativo al abrir una jornada, corregir su
   conteo inicial o descartarla**, si ese conteo contradice los movimientos ya registrados del
-  día. Es visible en la pantalla y el cierre lo corrige. Ningún movimiento lo deja negativo.
+  día. No se bloquea: la pantalla avisa con cuánto quedará antes de confirmar
+  (`negativeAfterCount`), la jornada abierta muestra los productos en negativo y el cierre lo
+  corrige. Ningún movimiento lo deja negativo.
 - Cambiar feature flags requiere **rebuild** (no es runtime puro).
 - El almacenamiento de backups es GitHub Actions Artifacts (aún **no** Cloudflare R2).
 

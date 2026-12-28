@@ -378,6 +378,10 @@ categoría, o un rol administrador):
   que ya contó en una jornada posterior no cambian. Si algún producto quedaría en negativo, el
   sistema no deja descartarla: corrija los conteos y vuelva a cerrarla. Úselo con cuidado.
 
+> **Aviso «quedará en negativo»:** aparece si el conteo inicial no alcanza para las salidas ya
+> registradas ese día. Puede continuar, pero casi siempre indica un conteo o una salida mal
+> digitados: revíselos. Mientras siga así, la jornada muestra el recuadro **Stock en negativo**.
+
 ### 6.4 Reabrir una jornada cerrada
 
 Abra la jornada **cerrada** → **Reabrir** → indique el **motivo**. Requiere el permiso
