@@ -163,7 +163,8 @@ permisos pasa por `targetError` / `grantError`, y deja su auditoría en la misma
 permisos actuales, como mucho una vez por minuto por sesión. `{ valid: false }` cierra la
 sesión (usuario desactivado o con la clave o el rol cambiados en Nómina); si Nómina no
 responde, **falla abierta** con lo último que respondió sobre esa sesión (o el JWT), no vuelve a
-preguntar en 15 s y deja un aviso en el log. La consulta va
+preguntar en 15 s y deja un aviso en el log. El tope son 4 h desde que empezó a fallar: después la
+sesión queda sin acceso (`sessionAccess`), sin cerrarse, hasta que Nómina responda. La consulta va
 cifrada con `NEXTAUTH_SECRET` y `SESSION_CHECK_SALT`, que debe ser idéntica en Nómina.
 
 ## Sistema de Diseño

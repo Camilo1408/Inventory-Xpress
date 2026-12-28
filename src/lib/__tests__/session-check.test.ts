@@ -3,13 +3,16 @@
 
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { decode, type JWT } from "next-auth/jwt";
+import { canAccessInventory, canCreateProducts, isAdminRole } from "../permissions";
 import {
   applyNominaSession,
   clearSessionCheckCache,
   fetchNominaSessionState,
+  OUTAGE_LIMIT_MS,
   RETRY_AFTER_MS,
   SESSION_CHECK_SALT,
   SESSION_CHECK_TTL_MS,
+  sessionAccess,
 } from "../session-check";
 
 const SECRET = "secreto-de-prueba-de-32-caracteres!!";
@@ -171,12 +174,14 @@ describe("applyNominaSession", () => {
     });
   });
 
-  it("[NEG] Nómina sin responder ⇒ el token sigue como estaba", async () => {
+  it("[NEG] Nómina sin responder ⇒ mismo rol y permisos, y queda anotado desde cuándo", async () => {
     const { deps: d } = deps(() => {
       throw new Error("timeout");
     });
     const token = sessionToken();
-    await expect(applyNominaSession(token, d)).resolves.toEqual(sessionToken());
+    await expect(applyNominaSession(token, d)).resolves.toEqual({
+      ...sessionToken(), nominaFailingSince: clock, nominaOutage: false,
+    });
   });
 
   it("usa sub si el token no trae id; sin tenantId no consulta", async () => {
@@ -189,5 +194,73 @@ describe("applyNominaSession", () => {
     void _t;
     await expect(applyNominaSession(noTenant as unknown as JWT, d)).resolves.toEqual(noTenant);
     expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("Tope de 4 h sin Nómina", () => {
+  let up = false;
+  const nomina = () => deps(() => {
+    if (!up) throw new Error("timeout");
+    return json(VALID);
+  }).deps;
+  const access = (token: JWT | null) => sessionAccess(token as JWT).inventoryAccess;
+  beforeEach(() => { up = false; });
+
+  it("[LIM] entra hasta el último instante antes de las 4 h; al cumplirse queda sin nada, sin cerrar la sesión", async () => {
+    const start = clock;
+    let token = await applyNominaSession(sessionToken(), nomina());
+    clock = start + OUTAGE_LIMIT_MS - 1;
+    token = await applyNominaSession(token as JWT, nomina());
+    expect(access(token)).toBe(true);
+
+    clock = start + OUTAGE_LIMIT_MS;
+    token = await applyNominaSession(token as JWT, nomina());
+    expect(token).not.toBeNull();
+    expect(sessionAccess(token as JWT)).toEqual({ inventoryAccess: false, inventoryPermissions: [], nominaOutage: true });
+    // El token compartido con Nómina conserva sus datos: solo se retiene lo que ve la app.
+    expect(token).toMatchObject({ role: "ADMIN", inventoryAccess: true, inventoryPermissions: sessionToken().inventoryPermissions });
+  });
+
+  it("al volver Nómina se recupera solo, y una falla nueva empieza de cero", async () => {
+    let token = await applyNominaSession(sessionToken(), nomina());
+    clock += OUTAGE_LIMIT_MS;
+    token = await applyNominaSession(token as JWT, nomina());
+    expect(access(token)).toBe(false);
+
+    clock += RETRY_AFTER_MS;
+    up = true;
+    token = await applyNominaSession(token as JWT, nomina());
+    expect(access(token)).toBe(true);
+    expect(token).not.toHaveProperty("nominaFailingSince");
+
+    clock += OUTAGE_LIMIT_MS;
+    up = false;
+    expect(access(await applyNominaSession(token as JWT, nomina()))).toBe(true);
+  });
+
+  it("volver tras una noche sin usarlo no cuenta como caída: se mide desde que Nómina falla", async () => {
+    up = true;
+    const token = await applyNominaSession(sessionToken(), nomina());
+    clock += 10 * 60 * 60 * 1000;
+    up = false;
+    expect(access(await applyNominaSession(token as JWT, nomina()))).toBe(true);
+  });
+
+  it("el tope sigue contando en otra instancia (cookie) y con una cookie vieja (memoria)", async () => {
+    const token = (await applyNominaSession(sessionToken(), nomina())) as JWT;
+    clock += OUTAGE_LIMIT_MS;
+    expect(access(await applyNominaSession(sessionToken(), nomina()))).toBe(false); // cookie sin la marca
+    clearSessionCheckCache(); // instancia nueva
+    expect(access(await applyNominaSession({ ...token }, nomina()))).toBe(false);
+  });
+
+  it("[NEG] tampoco lo salva el rol: el propietario queda sin acceso", async () => {
+    await applyNominaSession(sessionToken(), nomina());
+    clock += OUTAGE_LIMIT_MS;
+    const token = (await applyNominaSession({ ...sessionToken(), role: "PROPRIETARY" }, nomina())) as JWT;
+    const user = { id: "u1", username: "x", tenantId: "t1", role: "PROPRIETARY", ...sessionAccess(token) };
+    expect(canAccessInventory(user)).toBe(false);
+    expect(canCreateProducts(user)).toBe(false);
+    expect(isAdminRole(user)).toBe(false);
   });
 });

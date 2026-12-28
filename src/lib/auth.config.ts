@@ -1,6 +1,6 @@
 import type { NextAuthConfig } from "next-auth";
 import { config } from "./config";
-import { applyNominaSession } from "./session-check";
+import { applyNominaSession, sessionAccess } from "./session-check";
 
 // Cookie de sesión compartida entre subdominios (modo integrado con Nómina Xpress).
 // En integrated NO emitimos la cookie (no hay login aquí): solo la LEEMOS. Para leer la
@@ -65,8 +65,7 @@ export const authConfig: NextAuthConfig = {
       session.user.username = token.username as string;
       session.user.role = token.role as string;
       session.user.tenantId = token.tenantId as string;
-      session.user.inventoryAccess = (token.inventoryAccess as boolean) ?? false;
-      session.user.inventoryPermissions = (token.inventoryPermissions as string[]) ?? [];
+      Object.assign(session.user, sessionAccess(token));
       return session;
     },
   },

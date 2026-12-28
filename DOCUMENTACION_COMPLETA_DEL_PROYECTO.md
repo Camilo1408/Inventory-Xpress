@@ -897,13 +897,14 @@ El inventario sigue abierto: el restaurante no debe parar porque Nómina se caig
 espera como mucho 3 s y, tras un fallo, no se repite en 15 s. Vale lo último que Nómina respondió
 sobre esa sesión y, si esa instancia no sabe nada de ella, lo que traía su JWT.
 
-**Riesgo aceptado:** durante la caída puede seguir entrando alguien a quien se desactivó o se le
-quitó un permiso, si la instancia que lo atiende no alcanzó a saberlo. Hoy no hay un tope: la
-sesión dura 12 h, pero se renueva con el uso.
+**Tope de 4 horas** (`OUTAGE_LIMIT_MS`), contadas desde que Nómina empezó a fallar para esa
+sesión. Al cumplirse, la sesión queda sin acceso ni permisos y se muestra «Nómina no responde».
+No se cierra: en cuanto Nómina contesta, el usuario sigue sin volver a entrar. El inicio de la
+falla va en el JWT (`nominaFailingSince`) y en la memoria de cada instancia; cuenta el más antiguo.
 
-**Límite propuesto, sin implementar:** guardar en la sesión la hora de la última verificación y
-pedir entrar de nuevo si pasan 4 h sin lograr una. Cubre una caída corriente sin parar un turno;
-con una más larga, el inventario también se detendría.
+**Riesgo aceptado:** durante esas 4 h puede seguir entrando alguien a quien se desactivó o se le
+quitó un permiso, si la instancia que lo atiende no alcanzó a saberlo. A cambio, una caída de más
+de 4 h también detiene el inventario. Quien entre por primera vez en la caída cuenta desde ahí.
 
 ## 21. Auditabilidad y trazabilidad
 
