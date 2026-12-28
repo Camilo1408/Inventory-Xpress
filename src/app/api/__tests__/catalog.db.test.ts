@@ -117,6 +117,17 @@ describe("productos", () => {
   });
 });
 
+describe("propietario", () => {
+  it("borra permanentemente sin la clave, que Nómina no emite; un SUPERADMIN sin ella no puede", async () => {
+    const keys = ALL_PERMISSION_KEYS.filter((k) => k !== "inventory:products:hard_delete");
+    session = testUser([...keys], "SUPERADMIN");
+    expect((await dropProduct("a", "?mode=hard")).status).toBe(403);
+    session = testUser([...keys], "PROPRIETARY");
+    expect((await dropProduct("a", "?mode=hard")).status).toBe(200);
+    expect(await prisma.product.count()).toBe(0);
+  });
+});
+
 describe("categorías", () => {
   it("crear una raíz registra sus permisos; el orden sigue al último", async () => {
     const res = await createCategory(post({ name: "Barra" }));

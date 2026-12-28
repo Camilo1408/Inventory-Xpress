@@ -138,7 +138,7 @@ async function handleDelete(req: Request, { params }: { params: Promise<{ id: st
   const { id } = await params;
   const mode = new URL(req.url).searchParams.get("mode");
 
-  // ── Borrado PERMANENTE seguro (solo SUPERADMIN/PROPRIETARY, sin historial) ──
+  // ── Borrado PERMANENTE seguro (propietario o clave hard_delete, sin historial) ──
   if (mode === "hard") {
     if (!canHardDeleteProducts(session.user)) {
       return NextResponse.json({ error: "Sin permiso para borrado permanente" }, { status: 403 });

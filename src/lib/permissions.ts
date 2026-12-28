@@ -26,9 +26,14 @@ export const INV = {
   USERS_MANAGE: "inventory:users:manage",
 } as const;
 
-/** Verificación base: ¿el usuario tiene este permiso granular? */
+/**
+ * Verificación base: ¿el usuario tiene este permiso granular?
+ * El propietario con acceso vigente puede todo, también lo que Nómina aún no conoce (su catálogo
+ * no incluye `products:hard_delete`). Los demás roles dependen de la clave.
+ */
 export function can(user: SessionUser | undefined | null, key: string): boolean {
   if (!user) return false;
+  if (user.role === "PROPRIETARY" && canAccessInventory(user)) return true;
   const perms = user.inventoryPermissions ?? [];
   if (perms.includes(key)) return true;
   // Fallback de compatibilidad: si por alguna razón el JWT viejo no trae

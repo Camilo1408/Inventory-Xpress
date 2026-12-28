@@ -124,6 +124,9 @@ una categoría raíz nueva es visible/operable sin re-login (el listado se lee e
 la DB). En **standalone** —donde el catálogo local no tiene claves por categoría— se
 concede por rol/clave global.
 
+**El PROPRIETARY con acceso vigente puede todo** (`can()` concede por rol), también las claves que
+Nómina no conoce, como `products:hard_delete`. Los demás roles dependen de su clave.
+
 **`canEditMovements` es la excepción al fallback por rol:** concede por clave y, si no,
 **solo** a PROPRIETARY/SUPERADMIN. El ADMIN depende de la clave (para que Nómina pueda
 revocársela); en standalone viene en el preset de ADMIN y es revocable desde la UI de roles.

@@ -344,7 +344,7 @@ Las de integración cubren las reglas de negocio del Plan de Calidad:
 | RN-I04 | Stock de un licor = reserva + 1 si hay botella abierta | `bottle.test.ts`, `movements.db.test.ts` |
 | RN-I05 | Decimales con coma, fracciones y números mixtos | `numeric.test.ts` |
 | RN-I06 | Alerta cuando `currentStock ≤ minStock` | `alerts.db.test.ts`, `bottle.test.ts` |
-| RN-I07 | Autorización por clave `inventory:*`, no por rol | `permissions.test.ts` y las tres de integración |
+| RN-I07 | Autorización por clave `inventory:*`, no por rol (salvo PROPRIETARY, §15.5) | `permissions.test.ts` y las tres de integración |
 | RN-I08 | Corregir o eliminar un movimiento exige `inventory:movements:edit` y queda en auditoría | `movements.db.test.ts` |
 
 Toda prueba de integración termina con `expectLedger`: el stock actual debe ser igual al
@@ -691,10 +691,11 @@ JWT de Nómina (con *fallback* de compatibilidad a `view` + `stock:count` si el 
 
 ### 15.5 Rol PROPRIETARY
 
-Definido en **Nómina Xpress** (no en los roles base locales). En integrated recibe los
-permisos globales que Nómina emita y entra por el gate de acceso como cualquier rol con
-permisos; además tiene *fallback* por rol en las categorías del inventario diario y en
-`canEditMovements`.
+Definido en **Nómina Xpress** (no en los roles base locales). Con acceso vigente al inventario
+**puede todo**: `can()` le concede cualquier clave por su rol, también las que el catálogo de
+Nómina no incluye (`inventory:products:hard_delete`). Quitarle una clave suelta en Nómina no lo
+limita: se limita cambiándole el rol o quitándole el acceso. Las reglas de negocio siguen
+aplicando: un producto con historial no se borra.
 
 ### 15.6 Credenciales demo (standalone)
 
