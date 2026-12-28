@@ -11,6 +11,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { config } from "@/lib/config";
 import { businessToday, businessDayRange, isBusinessDate } from "@/lib/dates";
 import { laterManualNet, manualTotals, openingStocks } from "@/lib/daily-opening";
+import { compensateLater, laterDailies } from "@/lib/later-dailies";
 import { z } from "zod";
 import { parseBody, parseValue, quantityField } from "@/lib/api-body";
 import { apiRoute } from "@/lib/route-errors";
@@ -242,9 +243,12 @@ async function handlePost(req: NextRequest) {
             };
           }),
         });
-        await bulkUpdate(tx, "Product", ["currentStock"], adjusted.map(({ item, delta }) => ({
-          id: item.productId, currentStock: roundQty(item.product.currentStock + delta),
-        })));
+        // Jornada de una fecha pasada: lo que otra posterior ya contó conserva su stock (RN-I09).
+        const later = await laterDailies(adjusted.map(({ item }) => item.productId), date, tx);
+        await compensateLater(tx, later, adjusted.map(({ item, delta }) => ({ productId: item.productId, delta })), { userId, userName, date });
+        await bulkUpdate(tx, "Product", ["currentStock"], adjusted
+          .filter(({ item }) => !later.recount.has(item.productId))
+          .map(({ item, delta }) => ({ id: item.productId, currentStock: roundQty(item.product.currentStock + delta) })));
       }
 
       await auditInTx(tx, {

@@ -14,6 +14,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { config } from "@/lib/config";
 import { businessDayRange } from "@/lib/dates";
 import { laterManualNet, manualTotals, openingStocks } from "@/lib/daily-opening";
+import { compensateLater, laterDailies } from "@/lib/later-dailies";
 import { z } from "zod";
 import { parseBody, parseValue, quantityField } from "@/lib/api-body";
 
@@ -155,6 +156,13 @@ async function handlePatch(
         // concilia contra él, igual que en la apertura (ver openingStocks).
         const newIds = initialCounts.map((ic) => ic.productId).filter((pid) => productById.has(pid) && !itemByProduct.has(pid));
         const opening = await openingStocks(newIds, inventory.date, tx);
+        // Lo que una jornada posterior ya contó conserva su stock (RN-I09).
+        const later = await laterDailies([...productById.keys()], inventory.date, tx);
+        const compensate: { productId: string; delta: number }[] = [];
+        const moveStock = async (product: { id: string; currentStock: number }, delta: number) => {
+          if (later.recount.has(product.id)) compensate.push({ productId: product.id, delta });
+          else await tx.product.update({ where: { id: product.id }, data: { currentStock: roundQty(product.currentStock + delta) } });
+        };
         for (const ic of initialCounts) {
           const prod = productById.get(ic.productId);
           // Ignora productos que no son de esta categoría, están inactivos, o son de
@@ -183,7 +191,7 @@ async function handlePatch(
                 },
               });
             }
-            await tx.product.update({ where: { id: ic.productId }, data: { currentStock: roundQty(prod.currentStock + delta) } });
+            await moveStock(prod, delta);
           } else {
             // ── Producto NUEVO (creado durante la jornada): se suma al conteo ──────
             // Reconcilia el stock igual que la apertura: delta = conteo − stock de inicio del día.
@@ -198,10 +206,11 @@ async function handlePatch(
                   userId, userName, dailyInventoryItemId: created.id, source: "daily_open_adjust",
                 },
               });
-              await tx.product.update({ where: { id: ic.productId }, data: { currentStock: roundQty(prod.currentStock + delta) } });
+              await moveStock(prod, delta);
             }
           }
         }
+        await compensateLater(tx, later, compensate, { userId, userName, date: inventory.date });
 
         await auditInTx(tx, {
           action: "daily.edit_initial", entityType: "DailyInventory", entityId: id,
@@ -372,6 +381,8 @@ async function handlePatch(
       // Movimientos manuales registrados DESPUÉS del día de la jornada (cierre tardío, p. ej.
       // pasada la medianoche). No forman parte del conteo final: quedan encima del stock.
       const later = await laterManualNet(inventory.items.map((i) => i.productId), inventory.date, tx);
+      // Jornadas posteriores: lo que ya contaron manda sobre este cierre (RN-I09).
+      const laterDays = await laterDailies(inventory.items.map((i) => i.productId), inventory.date, tx);
 
       // Licores por botella: lo registrado después se suma a la reserva contada. Si salió más
       // de lo que el conteo deja en reserva, o hubo un ajuste de nivel después, el cierre no
@@ -382,10 +393,11 @@ async function handlePatch(
           source: "bottle_adjust",
           createdAt: { gt: businessDayRange(inventory.date).end },
         },
-        select: { productId: true },
+        select: { productId: true, quantity: true },
       });
       const bottleConflict = finalCounts.find((fc) => {
-        if (!bottleProductIds.has(fc.productId)) return false;
+        // Ya contado en una jornada posterior: este cierre no toca su estado, no hay qué conciliar.
+        if (!bottleProductIds.has(fc.productId) || laterDays.recount.has(fc.productId)) return false;
         if (laterBottleAdjusts.some((m) => m.productId === fc.productId)) return true;
         return (fc.reserveBottles ?? 0) + (later.get(fc.productId) ?? 0) < 0;
       });
@@ -401,7 +413,11 @@ async function handlePatch(
       const stockOf = (item: { id: string; productId: string }): CloseStock => ({
         currentStock: stockByProduct.get(item.productId) ?? 0,
         previousClose: autoSumByItem.get(item.id) ?? 0,
-        laterNet: later.get(item.productId) ?? 0,
+        laterNet: roundQty(
+          (later.get(item.productId) ?? 0) +
+            (laterDays.net.get(item.productId) ?? 0) +
+            laterBottleAdjusts.reduce((sum, m) => (m.productId === item.productId ? sum + m.quantity : sum), 0)
+        ),
       });
 
       // Pre-cálculo de NR (manual + auto-derivado) y validación de la justificación.
@@ -476,17 +492,32 @@ async function handlePatch(
           id: c.item.id, finalCount: c.finalCount, unregisteredEntry: c.e, unregisteredExit: c.x,
           unregEntryReason: c.e > 0 ? c.entryReason : null, unregEntryTime: c.e > 0 ? c.entryTime : null,
         })));
-      await bulkUpdate(tx, "Product", ["currentStock"], computed.map((c) => ({ id: c.item.productId, currentStock: c.newStock })));
+      const recounted = (productId: string) => laterDays.recount.has(productId);
+      await bulkUpdate(tx, "Product", ["currentStock"], computed
+        .filter((c) => !recounted(c.item.productId))
+        .map((c) => ({ id: c.item.productId, currentStock: c.newStock })));
 
       // Shots/copeo: solo Licores y Vinos (única subcategoría elegible).
       const eligible = computed.filter((c) => c.shotsCopeoEligible);
       await bulkUpdate(tx, "DailyInventoryItem", ["shotsCopeo"], eligible.map((c) => ({ id: c.item.id, shotsCopeo: c.shotsCopeo })));
-      await bulkUpdate(tx, "Product", ["shotsCopeo"], eligible.map((c) => ({ id: c.item.productId, shotsCopeo: c.shotsCopeo })));
+      await bulkUpdate(tx, "Product", ["shotsCopeo"], eligible
+        .filter((c) => !laterDays.closed.has(c.item.productId))
+        .map((c) => ({ id: c.item.productId, shotsCopeo: c.shotsCopeo })));
 
       await bulkUpdate(tx, "DailyInventoryItem", ["bottleLevel", "reserveBottles"],
         bottles.map((b) => ({ id: b.item.id, bottleLevel: b.level, reserveBottles: b.reserve })));
       await bulkUpdate(tx, "Product", ["bottleLevel", "reserveBottles", "currentStock"],
-        bottles.map((b) => ({ id: b.item.productId, bottleLevel: b.level, reserveBottles: b.plan.reserve, currentStock: b.plan.newStock })));
+        bottles
+          .filter((b) => !recounted(b.item.productId))
+          .map((b) => ({ id: b.item.productId, bottleLevel: b.level, reserveBottles: b.plan.reserve, currentStock: b.plan.newStock })));
+
+      const newStocks = [
+        ...computed.map((c) => ({ productId: c.item.productId, newStock: c.newStock })),
+        ...bottles.map((b) => ({ productId: b.item.productId, newStock: b.plan.newStock })),
+      ];
+      await compensateLater(tx, laterDays, newStocks.map(({ productId, newStock }) => ({
+        productId, delta: roundQty(newStock - (stockByProduct.get(productId) ?? 0)),
+      })), { userId, userName, date: inventory.date });
 
       await tx.dailyInventory.update({
         where: { id },
@@ -603,11 +634,7 @@ async function handleDelete(
       });
       // Si una jornada posterior ya contó el producto, su stock viene de ese conteo: revertir lo
       // de esta lo falsearía. Esos productos conservan stock y movimientos.
-      const recounted = new Set((await tx.dailyInventoryItem.findMany({
-        where: { productId: { in: own.map((m) => m.productId) }, dailyInventory: { date: { gt: current.date } } },
-        select: { productId: true },
-        distinct: ["productId"],
-      })).map((i) => i.productId));
+      const { recount: recounted } = await laterDailies([...new Set(own.map((m) => m.productId))], current.date, tx);
       const toRevert = own.filter((m) => !recounted.has(m.productId));
 
       const net = new Map<string, number>();

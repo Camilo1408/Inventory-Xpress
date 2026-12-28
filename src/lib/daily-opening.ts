@@ -1,8 +1,9 @@
 import { prisma } from "@/lib/db";
 import { businessDayRange, businessDayStart } from "@/lib/dates";
+import { laterDailies } from "@/lib/later-dailies";
 import { roundQty } from "@/lib/quantity";
 
-type Db = Pick<typeof prisma, "product" | "stockMovement">;
+type Db = Pick<typeof prisma, "product" | "stockMovement" | "dailyInventoryItem">;
 
 /**
  * Stock de cada producto al INICIO del día de negocio `date`: el stock actual
@@ -16,7 +17,8 @@ type Db = Pick<typeof prisma, "product" | "stockMovement">;
  * (o la conciliación lo borraría con un ajuste).
  *
  * Los movimientos automáticos (daily_*, bottle_adjust) no se restan: los de
- * cierres de jornadas anteriores forman parte de lo que quedó ayer.
+ * cierres de jornadas anteriores forman parte de lo que quedó ayer. Los de jornadas
+ * POSTERIORES a `date` sí: ese día todavía no habían ocurrido.
  */
 export async function openingStocks(
   productIds: string[],
@@ -24,16 +26,17 @@ export async function openingStocks(
   db: Db = prisma
 ): Promise<Map<string, number>> {
   if (productIds.length === 0) return new Map();
-  const [products, sums] = await Promise.all([
+  const [products, sums, later] = await Promise.all([
     db.product.findMany({ where: { id: { in: productIds } }, select: { id: true, currentStock: true } }),
     db.stockMovement.groupBy({
       by: ["productId"],
       where: { productId: { in: productIds }, source: null, createdAt: { gte: businessDayStart(date) } },
       _sum: { quantity: true },
     }),
+    laterDailies(productIds, date, db),
   ]);
   const netToday = new Map(sums.map((s) => [s.productId, s._sum.quantity ?? 0]));
-  return new Map(products.map((p) => [p.id, roundQty(p.currentStock - (netToday.get(p.id) ?? 0))]));
+  return new Map(products.map((p) => [p.id, roundQty(p.currentStock - (netToday.get(p.id) ?? 0) - (later.net.get(p.id) ?? 0))]));
 }
 
 /**

@@ -388,6 +388,10 @@ Abra la jornada **cerrada** → **Reabrir** → indique el **motivo**. Requiere 
 "Reabrir/editar". La jornada vuelve a estar editable y deja constancia de **quién** y **por
 qué** la reabrió.
 
+> **Jornadas de días anteriores:** puede abrirlas, corregirlas y cerrarlas aunque ya exista una
+> más reciente. Se corrige el historial de ese día, pero el stock actual no cambia en los
+> productos que ya se contaron después, porque ese conteo es más nuevo.
+
 **Errores / situaciones comunes:** faltan el motivo/hora de una entrada no registrada; sin
 permiso para reabrir/editar/descartar.
 **Recomendación:** haga el conteo con el área cerrada para evitar movimientos mientras cuenta.
