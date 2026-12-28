@@ -14,7 +14,11 @@ export class HttpError extends Error {
   }
 }
 
-/** ¿Es el error de Prisma con este código? (P2002 = único repetido, P2025 = no existe). */
-export function isPrismaError(err: unknown, code: string): boolean {
-  return typeof err === "object" && err !== null && (err as { code?: unknown }).code === code;
+/**
+ * ¿La base rechazó un valor repetido en un campo único? La SQLite local da P2002. Turso no manda
+ * el código numérico de SQLite y Prisma responde el genérico P2039: ahí solo lo dice el mensaje.
+ */
+export function isUniqueViolation(err: unknown): boolean {
+  const { code, message } = (err ?? {}) as { code?: unknown; message?: unknown };
+  return code === "P2002" || (code === "P2039" && /UNIQUE constraint failed/i.test(String(message)));
 }
