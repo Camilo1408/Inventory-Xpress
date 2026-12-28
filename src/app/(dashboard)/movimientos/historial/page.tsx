@@ -1,8 +1,7 @@
-import { auth } from "@/lib/auth";
+import { requirePageSession } from "@/lib/page-guard";
 import { prisma } from "@/lib/db";
-import { redirect } from "next/navigation";
 import { Badge } from "@/components/ui/badge";
-import { formatDate, formatStock } from "@/lib/utils";
+import { formatDate, formatStock, parsePage } from "@/lib/utils";
 import { canEditMovements } from "@/lib/permissions";
 import { MovementActions } from "@/components/movements/movement-actions";
 
@@ -11,11 +10,10 @@ export default async function HistorialPage({
 }: {
   searchParams: Promise<{ page?: string; type?: string; productId?: string }>;
 }) {
-  const session = await auth();
-  if (!session) redirect("/login");
+  const session = await requirePageSession();
 
   const { page: pageStr, type, productId } = await searchParams;
-  const page = parseInt(pageStr ?? "1");
+  const page = parsePage(pageStr);
   const limit = 20;
 
   const movements = await prisma.stockMovement.findMany({
@@ -62,6 +60,10 @@ export default async function HistorialPage({
     ADJUSTMENT:    "Ajuste",
     BOTTLE_ADJUST: "Ajuste Botella",
   };
+
+  // Pasar de página conserva los filtros de la dirección.
+  const pageHref = (p: number) =>
+    `?${new URLSearchParams({ ...(type && { type }), ...(productId && { productId }), page: String(p) })}`;
 
   function resolveLabel(type: string, source: string | null) {
     if (source === "bottle_adjust") return "Ajuste Botella";
@@ -180,10 +182,10 @@ export default async function HistorialPage({
             <span>Página {page} de {Math.ceil(total / limit)}</span>
             <div className="flex gap-2">
               {page > 1 && (
-                <a href={`?page=${page - 1}`} className="text-blue-600 hover:underline">Anterior</a>
+                <a href={pageHref(page - 1)} className="text-blue-600 hover:underline">Anterior</a>
               )}
               {page * limit < total && (
-                <a href={`?page=${page + 1}`} className="text-blue-600 hover:underline">Siguiente</a>
+                <a href={pageHref(page + 1)} className="text-blue-600 hover:underline">Siguiente</a>
               )}
             </div>
           </div>

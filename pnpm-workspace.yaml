@@ -1,4 +1,27 @@
 approveBuilds: true
+
+onlyBuiltDependencies:
+  - "@prisma/engines"
+  - bcryptjs
+  - prisma
+
 ignoredBuiltDependencies:
   - sharp
   - unrs-resolver
+
+# Versiones mínimas de dependencias TRANSITIVAS con vulnerabilidades conocidas. Cada una se
+# puede quitar cuando el paquete que la trae ya pida una versión corregida.
+#
+# Van aquí y no en el campo `pnpm` de `package.json`: Dependabot regeneraba el lockfile sin
+# esas reglas y el CI rechazaba todos sus PR (ERR_PNPM_LOCKFILE_CONFIG_MISMATCH).
+overrides:
+  "zod@<4.6.6": ^4.6.7
+  # Solo desarrollo y CI:
+  "minimatch@^10 || ^11": ^11.0.8 # eslint-config-next
+  "cross-spawn@^7": ^7.1.2 # eslint
+  "qs@^6": ^6.16.1 # @stryker-mutator/core
+  # CLI de Prisma (build y `db push`); la aplicación en ejecución no las carga:
+  "effect@^3": ^3.22.1
+  "mysql2@^3": ^3.25.0
+  # Producción: cliente libSQL hacia Turso.
+  "ws@^8": ^8.23.0

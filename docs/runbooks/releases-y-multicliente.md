@@ -53,6 +53,32 @@ En Vercel → proyecto del cliente → Deployments → **Instant Rollback** al d
 El rollback es de Vercel, no de git: la rama puntero se queda donde está y se corrige en el
 siguiente release.
 
+Si el despliegue venía con una migración, no hace falta revertirla: el código anterior funciona
+con los índices y tablas nuevos.
+
+## Migraciones
+
+La base se migra **antes** de promover el código que la necesita, con el workflow
+`Migrar base de un cliente` (`migrate-db.yml`).
+
+**Una sola vez, por cliente:** en GitHub → Settings → Environments, crear `migracion-<slug>`
+(`migracion-demo`, `migracion-cucina-dei-fiori`) con **Required reviewers** y al menos una persona,
+y en *Deployment branches* permitir solo `main`. Si falta, el workflow se niega a correr.
+
+**Cada migración:**
+
+1. Con el restaurante cerrado: Actions → *Migrar base de un cliente* → Run workflow, sobre `main`.
+   Elegir cliente, migración y `aplicar`. Primero `demo`.
+2. Aprobar cuando se detenga. Hace un respaldo cifrado, lo comprueba y solo entonces migra.
+3. Verificar en verde y seguir con el otro cliente. Repetirla no hace nada.
+4. Promover el código.
+
+`revertir` deshace la migración si el script lo admite (`indices`). La de `login-throttle` se
+revierte a mano, como dice su cabecera, y solo hace falta en `standalone`.
+
+Una migración nueva se agrega como `prisma/turso-migrate-<nombre>.mjs` y a la lista del workflow;
+`scripts/test-migration-request.mjs` exige las dos cosas.
+
 ## Feature flags
 
 Declarados por cliente en `clients/registry.json` (campo `features`) y encendidos con env

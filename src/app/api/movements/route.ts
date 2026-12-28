@@ -2,22 +2,31 @@ import { NextResponse } from "next/server";
 import { auth } from "@/lib/auth";
 import { prisma } from "@/lib/db";
 import { canDoStockCount, canAdjustStock, canAccessInventory } from "@/lib/permissions";
-import { isBottleTrackedSlug, isBottleLevel, bottleStock, addBottleEntry } from "@/lib/bottle";
+import { isBottleTrackedSlug } from "@/lib/bottle";
+import { businessRangeFilter, isBusinessDate } from "@/lib/dates";
+import { HttpError } from "@/lib/http-error";
+import { idempotencyKeyField, movementIdFor } from "@/lib/idempotency";
+import { apiRoute, handleHttpErrors } from "@/lib/route-errors";
+import { planBottleMovement, planNumericMovement } from "@/lib/stock";
+import { lockRow, writeTx } from "@/lib/write-tx";
+import { parsePage } from "@/lib/utils";
 import { z } from "zod";
-import { parseBody } from "@/lib/api-body";
+import { parseBody, quantityField } from "@/lib/api-body";
 
 // z.number() rechaza NaN e Infinity (p. ej. 1e400): antes lo cuidaba un guarda manual.
 const createMovementSchema = z.object({
   productId: z.string().nullish(),
   type: z.string().nullish(),
-  quantity: z.number({ error: "Cantidad inválida" }).optional(),
+  quantity: quantityField("Cantidad inválida").optional(),
   notes: z.string().nullish(),
   // Solo para BOTTLE_ADJUST (licores de cócteles)
   bottleLevel: z.string().nullish(),
   reserveBottles: z.number({ error: "Reserva inválida" }).optional(),
+  // La misma en cada reintento del mismo envío: ver idempotency.ts
+  idempotencyKey: idempotencyKeyField,
 });
 
-export async function GET(req: Request) {
+async function handleGet(req: Request) {
   const session = await auth();
   if (!session) return NextResponse.json({ error: "No autorizado" }, { status: 401 });
   if (!canAccessInventory(session.user)) {
@@ -29,42 +38,33 @@ export async function GET(req: Request) {
   const type = searchParams.get("type");
   const dateFrom = searchParams.get("dateFrom");
   const dateTo = searchParams.get("dateTo");
-  // Saneo: "page" viene del query string; un valor no numérico o negativo
-  // produciría un `skip` inválido y rompería la consulta. El techo evita que
-  // un finito enorme (ej. 1e99) desborde el `skip` de Prisma.
-  const MAX_PAGE = 1_000_000;
-  const rawPage = Number(searchParams.get("page") ?? "1");
-  const page = Number.isFinite(rawPage) ? Math.min(MAX_PAGE, Math.max(1, Math.floor(rawPage))) : 1;
+  if ([dateFrom, dateTo].some((d) => d && !isBusinessDate(d))) {
+    return NextResponse.json({ error: "Las fechas deben tener la forma AAAA-MM-DD" }, { status: 400 });
+  }
+  const page = parsePage(searchParams.get("page"));
   const limit = 20;
 
-  const movements = await prisma.stockMovement.findMany({
-    where: {
-      ...(productId && { productId }),
-      ...(type && { type }),
-      ...((dateFrom || dateTo) ? {
-        createdAt: {
-          ...(dateFrom && { gte: new Date(dateFrom) }),
-          ...(dateTo && { lte: new Date(dateTo + "T23:59:59") }),
-        },
-      } : {}),
-    },
-    include: { product: { select: { name: true, unit: true } } },
-    orderBy: { createdAt: "desc" },
-    skip: (page - 1) * limit,
-    take: limit,
-  });
-
-  const total = await prisma.stockMovement.count({
-    where: {
-      ...(productId && { productId }),
-      ...(type && { type }),
-    },
-  });
+  // El total usa el mismo filtro que la lista, y las fechas son jornadas (6:00 a 5:59).
+  const where = {
+    ...(productId && { productId }),
+    ...(type && { type }),
+    createdAt: businessRangeFilter(dateFrom, dateTo),
+  };
+  const [movements, total] = await Promise.all([
+    prisma.stockMovement.findMany({
+      where,
+      include: { product: { select: { name: true, unit: true } } },
+      orderBy: { createdAt: "desc" },
+      skip: (page - 1) * limit,
+      take: limit,
+    }),
+    prisma.stockMovement.count({ where }),
+  ]);
 
   return NextResponse.json({ movements, total, page, limit });
 }
 
-export async function POST(req: Request) {
+async function handlePost(req: Request) {
   const session = await auth();
   if (!session) return NextResponse.json({ error: "No autorizado" }, { status: 401 });
   if (!canDoStockCount(session.user)) {
@@ -97,182 +97,48 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: "Reserva inválida" }, { status: 400 });
   }
 
-  const product = await prisma.product.findUnique({
-    where: { id: body.productId },
-    include: { category: { select: { slug: true } } },
-  });
-  if (!product || !product.active) {
-    return NextResponse.json({ error: "Producto no encontrado o inactivo" }, { status: 404 });
-  }
-
-  const userId   = session.user.id;
-  const userName = session.user.name ?? session.user.username;
-  const isBotella = isBottleTrackedSlug(product.category?.slug);
-
-  // ── Productos de botella (Cócteles) ──────────────────────────────────────────
-  if (isBotella) {
-    // BOTTLE_ADJUST: cambia nivel de botella y/o reserva, recalcula currentStock.
-    if (body.type === "BOTTLE_ADJUST") {
-      if (!canAdjustStock(session.user)) {
-        return NextResponse.json({ error: "Sin permiso para ajustes" }, { status: 403 });
-      }
-
-      const newLevel   = isBottleLevel(body.bottleLevel) ? body.bottleLevel : null;
-      const newReserve = typeof body.reserveBottles === "number"
-        ? Math.max(0, Math.floor(body.reserveBottles))
-        : (product.reserveBottles ?? 0);
-
-      const oldStock  = bottleStock(product.bottleLevel, product.reserveBottles);
-      const newStock  = bottleStock(newLevel, newReserve);
-      const delta     = newStock - oldStock;
-
-      const oldLevelLabel = product.bottleLevel ?? "sin botella";
-      const newLevelLabel = newLevel ?? "sin botella";
-      const autoNote = `Ajuste nivel: ${oldLevelLabel} → ${newLevelLabel} | reserva: ${product.reserveBottles ?? 0} → ${newReserve}`;
-
-      const [movement, updated] = await prisma.$transaction([
-        prisma.stockMovement.create({
-          data: {
-            productId: product.id,
-            type: "ADJUSTMENT",
-            quantity: delta,
-            source: "bottle_adjust",
-            notes: body.notes?.trim() || autoNote,
-            userId,
-            userName,
-          },
-        }),
-        prisma.product.update({
-          where: { id: product.id },
-          data: { bottleLevel: newLevel, reserveBottles: newReserve, currentStock: newStock },
-        }),
-      ]);
-      return NextResponse.json({ movement, product: updated }, { status: 201 });
-    }
-
-    // ENTRY: añade botellas a la reserva. Si no hay botella abierta ni reserva,
-    // se destapa una "Llena" y el resto va a la reserva (addBottleEntry decide).
-    if (body.type === "ENTRY") {
-      if (body.quantity === undefined || body.quantity <= 0) {
-        return NextResponse.json({ error: "Cantidad debe ser mayor a 0" }, { status: 400 });
-      }
-      const qty         = Math.ceil(Math.abs(body.quantity)); // entero positivo
-      const prevLevel   = isBottleLevel(product.bottleLevel) ? product.bottleLevel : null;
-      const next        = addBottleEntry(prevLevel, product.reserveBottles, qty);
-      const newStock    = bottleStock(next.level, next.reserve);
-      const openedBottle = prevLevel == null && next.level != null;
-
-      // Nota automática cuando la entrada destapa una botella (traza en historial).
-      const autoNote = openedBottle
-        ? `Entrada abrió botella (Llena) + ${next.reserve} en reserva`
-        : null;
-      const notes = body.notes?.trim() || autoNote;
-
-      const [movement, updated] = await prisma.$transaction([
-        prisma.stockMovement.create({
-          data: {
-            productId: product.id,
-            type: "ENTRY",
-            quantity: qty,
-            notes,
-            userId,
-            userName,
-          },
-        }),
-        prisma.product.update({
-          where: { id: product.id },
-          data: { bottleLevel: next.level, reserveBottles: next.reserve, currentStock: newStock },
-        }),
-      ]);
-      return NextResponse.json({ movement, product: updated }, { status: 201 });
-    }
-
-    // EXIT: retira botellas de la reserva.
-    if (body.type === "EXIT") {
-      if (body.quantity === undefined || body.quantity <= 0) {
-        return NextResponse.json({ error: "Cantidad debe ser mayor a 0" }, { status: 400 });
-      }
-      const qty            = Math.ceil(Math.abs(body.quantity));
-      const currentReserve = product.reserveBottles ?? 0;
-      if (currentReserve < qty) {
-        return NextResponse.json(
-          { error: `Reserva insuficiente (${currentReserve} disponibles en reserva)` },
-          { status: 400 }
-        );
-      }
-      const newReserve = currentReserve - qty;
-      const newStock   = bottleStock(product.bottleLevel, newReserve);
-
-      const [movement, updated] = await prisma.$transaction([
-        prisma.stockMovement.create({
-          data: {
-            productId: product.id,
-            type: "EXIT",
-            quantity: -qty,
-            notes: body.notes ?? null,
-            userId,
-            userName,
-          },
-        }),
-        prisma.product.update({
-          where: { id: product.id },
-          data: { reserveBottles: newReserve, currentStock: newStock },
-        }),
-      ]);
-      return NextResponse.json({ movement, product: updated }, { status: 201 });
-    }
-
-    // ADJUSTMENT numérico no aplica a productos de botella.
-    return NextResponse.json(
-      { error: "Para licores de cócteles usa 'Ajuste Nivel' para cambiar el estado de la botella." },
-      { status: 400 }
-    );
-  }
-
-  // ── Productos numéricos normales ──────────────────────────────────────────────
-  if (body.type === "BOTTLE_ADJUST") {
-    return NextResponse.json({ error: "BOTTLE_ADJUST solo aplica a licores de cócteles" }, { status: 400 });
-  }
-
-  if (body.quantity === undefined) {
-    return NextResponse.json({ error: "quantity es requerido" }, { status: 400 });
-  }
-
-  if (!["ENTRY", "EXIT", "ADJUSTMENT"].includes(body.type)) {
-    return NextResponse.json({ error: "Tipo de movimiento inválido" }, { status: 400 });
-  }
-
-  if (body.type === "ADJUSTMENT" && !canAdjustStock(session.user)) {
+  if ((body.type === "ADJUSTMENT" || body.type === "BOTTLE_ADJUST") && !canAdjustStock(session.user)) {
     return NextResponse.json({ error: "Sin permiso para ajustes" }, { status: 403 });
   }
 
-  const quantityDelta =
-    body.type === "ENTRY"      ?  Math.abs(body.quantity) :
-    body.type === "EXIT"       ? -Math.abs(body.quantity) :
-    body.quantity;
+  const input = { ...body, productId: body.productId, type: body.type };
+  const userId = session.user.id;
+  const userName = session.user.name ?? session.user.username;
+  const id = body.idempotencyKey ? movementIdFor(userId, body.idempotencyKey) : undefined;
 
-  // Ningún movimiento manual deja el stock en negativo. Se valida sobre el delta ya
-  // normalizado: cubre la salida, el ajuste negativo y una salida con cantidad negativa.
-  if (quantityDelta < 0 && product.currentStock + quantityDelta < 0) {
-    return NextResponse.json({ error: "Stock insuficiente" }, { status: 400 });
-  }
+  return handleHttpErrors(async () => {
+    const { replayed, ...result } = await writeTx(async (tx) => {
+      // El turno primero: el stock se lee y se valida ya sin nadie más escribiendo.
+      await lockRow(tx, "Product", input.productId);
 
-  const [movement, updatedProduct] = await prisma.$transaction([
-    prisma.stockMovement.create({
-      data: {
-        productId: body.productId,
-        type: body.type,
-        quantity: quantityDelta,
-        notes: body.notes ?? null,
-        userId,
-        userName,
-      },
-    }),
-    prisma.product.update({
-      where: { id: body.productId },
-      data: { currentStock: { increment: quantityDelta } },
-    }),
-  ]);
+      // Este envío ya se registró: se responde lo mismo, sin volver a mover el stock.
+      const previous = id ? await tx.stockMovement.findUnique({ where: { id }, include: { product: true } }) : null;
+      if (previous) {
+        const { product, ...movement } = previous;
+        if (movement.productId !== input.productId) {
+          throw new HttpError(409, "Este envío ya se registró con otro producto. Recarga la página.");
+        }
+        return { movement, product, replayed: true };
+      }
 
-  return NextResponse.json({ movement, product: updatedProduct }, { status: 201 });
+      const product = await tx.product.findUnique({
+        where: { id: input.productId },
+        include: { category: { select: { slug: true } } },
+      });
+      if (!product || !product.active) throw new HttpError(404, "Producto no encontrado o inactivo");
+
+      const isBottle = isBottleTrackedSlug(product.category?.slug);
+      const plan = isBottle ? planBottleMovement(product, input) : planNumericMovement(product, input);
+
+      const movement = await tx.stockMovement.create({
+        data: { ...plan.movement, id, productId: product.id, userId, userName },
+      });
+      const updated = await tx.product.update({ where: { id: product.id }, data: plan.product });
+      return { movement, product: updated, replayed: false };
+    });
+    return NextResponse.json(result, { status: replayed ? 200 : 201 });
+  });
 }
+
+export const GET = apiRoute(handleGet);
+export const POST = apiRoute(handlePost);

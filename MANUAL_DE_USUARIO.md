@@ -91,6 +91,8 @@ mercancía, hacer el **conteo diario** por área y revisar las **alertas** antes
 
 **Errores / situaciones comunes:**
 - *Credenciales inválidas:* revise usuario/contraseña (distingue mayúsculas).
+- *Demasiados intentos:* tras 5 contraseñas erradas el acceso se bloquea por un tiempo. Espere o
+  pida a un administrador que lo desbloquee.
 - *Cuenta desactivada:* contacte a un administrador para reactivarla.
 
 **Recomendación:** cambie su contraseña inicial desde **Mi perfil** la primera vez y no la
@@ -486,7 +488,8 @@ inventarios, corrigió o eliminó movimientos, creó categorías, o intentos de 
 **Propósito:** actualizar sus datos y su contraseña.
 **Quién:** cualquier usuario autenticado.
 **Pasos:** abra **Perfil** → edite su **nombre de usuario** y/o **contraseña** → **Guardar**.
-**Recomendación:** use una contraseña robusta y cámbiela periódicamente.
+**Recomendación:** use una contraseña de al menos 10 caracteres. Al cambiarla deberá iniciar
+sesión de nuevo.
 
 ![Pantalla de perfil con cambio de usuario/contraseña](docs/img/perfil.png)
 
@@ -529,11 +532,14 @@ inventario diario. Renombrar una categoría **no** cambia su identificador inter
    (conceder/revocar) por acción.
 4. **Guardar**.
 
-**Datos requeridos:** usuario, contraseña y rol base.
+**Datos requeridos:** usuario, contraseña (mínimo 10 caracteres) y rol base.
 **Resultado esperado:** la persona ya puede iniciar sesión con los permisos resultantes.
-**Otras acciones:** editar, activar/desactivar y restablecer contraseñas.
+**Otras acciones:** editar, activar/desactivar, restablecer contraseñas y **desbloquear** a quien
+agotó sus intentos de inicio de sesión.
 
-**Errores / situaciones comunes:** nombre de usuario repetido (debe ser único); los cambios
+**Errores / situaciones comunes:** nombre de usuario repetido (debe ser único); no puede dar
+permisos que usted no tiene, gestionar a alguien con más permisos que usted ni cambiar su propio
+rol, estado o permisos; los cambios
 de rol/permisos aplican de inmediato en standalone.
 **Recomendación:** asigne el **rol más restrictivo** que permita el trabajo de la persona.
 

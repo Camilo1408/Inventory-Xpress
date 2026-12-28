@@ -3,6 +3,11 @@ import { auth } from "@/lib/auth";
 import { prisma } from "@/lib/db";
 import { canCreateProducts, canAccessInventory } from "@/lib/permissions";
 import { isBottleLevel } from "@/lib/bottle";
+import { roundQty } from "@/lib/quantity";
+import { auditInTx } from "@/lib/audit";
+import { HttpError } from "@/lib/http-error";
+import { apiRoute, handleHttpErrors } from "@/lib/route-errors";
+import { lockRow, writeTx } from "@/lib/write-tx";
 import { z } from "zod";
 import { parseBody } from "@/lib/api-body";
 
@@ -10,12 +15,12 @@ const createProductSchema = z.object({
   name: z.string().nullish(),
   categoryId: z.string().nullish(),
   unit: z.string().nullish(),
-  minStock: z.number().min(0, "El stock mínimo no puede ser negativo").nullish(),
+  minStock: z.number().min(0, "El stock mínimo no puede ser negativo").transform(roundQty).nullish(),
   imageUrl: z.string().nullish(),
   alertBottleLevel: z.string().nullish(),
 });
 
-export async function GET(req: Request) {
+async function handleGet(req: Request) {
   const session = await auth();
   if (!session) return NextResponse.json({ error: "No autorizado" }, { status: 401 });
   if (!canAccessInventory(session.user)) {
@@ -31,19 +36,16 @@ export async function GET(req: Request) {
     where: {
       ...(activeOnly && { active: true }),
       ...(categoryId && { categoryId }),
+      ...(lowStock && { minStock: { gt: 0 }, currentStock: { lte: prisma.product.fields.minStock } }),
     },
     include: { category: { select: { id: true, name: true } } },
     orderBy: { name: "asc" },
   });
 
-  const filtered = lowStock
-    ? products.filter((p) => p.minStock > 0 && p.currentStock <= p.minStock)
-    : products;
-
-  return NextResponse.json({ products: filtered });
+  return NextResponse.json({ products });
 }
 
-export async function POST(req: Request) {
+async function handlePost(req: Request) {
   const session = await auth();
   if (!session) return NextResponse.json({ error: "No autorizado" }, { status: 401 });
   if (!canCreateProducts(session.user)) {
@@ -58,17 +60,35 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: "Nombre, categoría y unidad son requeridos" }, { status: 400 });
   }
 
-  const product = await prisma.product.create({
-    data: {
-      name: body.name.trim(),
-      categoryId: body.categoryId,
-      unit: body.unit.trim(),
-      minStock: body.minStock ?? 0,
-      imageUrl: body.imageUrl ?? null,
-      alertBottleLevel: isBottleLevel(body.alertBottleLevel) ? body.alertBottleLevel : null,
-    },
-    include: { category: { select: { id: true, name: true } } },
-  });
+  const { name, unit, categoryId } = body;
+  return handleHttpErrors(async () => {
+    const product = await writeTx(async (tx) => {
+      await lockRow(tx, "Category", categoryId);
+      const category = await tx.category.findUnique({ where: { id: categoryId }, select: { id: true } });
+      if (!category) throw new HttpError(400, "La categoría no existe");
 
-  return NextResponse.json({ product }, { status: 201 });
+      const created = await tx.product.create({
+        data: {
+          name: name.trim(),
+          categoryId,
+          unit: unit.trim(),
+          minStock: body.minStock ?? 0,
+          imageUrl: body.imageUrl ?? null,
+          alertBottleLevel: isBottleLevel(body.alertBottleLevel) ? body.alertBottleLevel : null,
+        },
+        include: { category: { select: { id: true, name: true } } },
+      });
+      await auditInTx(tx, {
+        action: "product.create", entityType: "Product", entityId: created.id,
+        categoryId, categoryName: created.category?.name,
+        userId: session.user.id, userName: session.user.name ?? session.user.username,
+        summary: `Creó el producto "${created.name}" (${created.unit})`,
+      });
+      return created;
+    });
+    return NextResponse.json({ product }, { status: 201 });
+  });
 }
+
+export const GET = apiRoute(handleGet);
+export const POST = apiRoute(handlePost);

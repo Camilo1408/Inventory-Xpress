@@ -1,11 +1,10 @@
-import { auth } from "@/lib/auth";
+import { requirePageSession } from "@/lib/page-guard";
 import { redirect } from "next/navigation";
 import { PerfilClient } from "./perfil-client";
 import { config } from "@/lib/config";
 
 export default async function PerfilPage() {
-  const session = await auth();
-  if (!session) redirect("/login");
+  const session = await requirePageSession();
   // En modo integrado el perfil se gestiona en Nómina Xpress.
   if (!config.features.userManagement) redirect("/");
 

@@ -82,6 +82,25 @@ export function businessDayRange(
   return { start, end };
 }
 
+/** ¿Es una fecha real con forma "YYYY-MM-DD"? Rechaza "2026-02-31" y "hoy". */
+export function isBusinessDate(value: string): boolean {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const date = new Date(`${value}T00:00:00Z`);
+  return !Number.isNaN(date.getTime()) && date.toISOString().slice(0, 10) === value;
+}
+
+/**
+ * Filtro de Prisma para `createdAt` entre dos jornadas completas, ambas incluidas. Un extremo
+ * vacío no limita; sin ninguno devuelve undefined. Los extremos deben cumplir isBusinessDate.
+ */
+export function businessRangeFilter(from?: string | null, to?: string | null): { gte?: Date; lte?: Date } | undefined {
+  if (!from && !to) return undefined;
+  return {
+    ...(from && { gte: businessDayStart(from) }),
+    ...(to && { lte: businessDayRange(to).end }),
+  };
+}
+
 /** El día siguiente a "YYYY-MM-DD", en formato "YYYY-MM-DD". */
 function nextDate(date: string): string {
   const [y, m, d] = date.split("-").map(Number);

@@ -1,4 +1,4 @@
-import { auth } from "@/lib/auth";
+import { requirePageSession } from "@/lib/page-guard";
 import { prisma } from "@/lib/db";
 import { redirect } from "next/navigation";
 import Link from "next/link";
@@ -7,7 +7,7 @@ import { Badge } from "@/components/ui/badge";
 import { canViewDailyCategory, canDailyCategory } from "@/lib/permissions";
 import { DailyInventoryClient } from "./daily-inventory-client";
 import { config } from "@/lib/config";
-import { businessToday, businessDayRange, businessDayStart } from "@/lib/dates";
+import { isBusinessDate, businessToday, businessDayRange, businessDayStart } from "@/lib/dates";
 import { openingStocks } from "@/lib/daily-opening";
 import { isBottleTrackedSlug } from "@/lib/bottle";
 
@@ -27,14 +27,13 @@ export default async function InventarioDiarioPage({
 }: {
   searchParams: Promise<{ date?: string; categoria?: string }>;
 }) {
-  const session = await auth();
-  if (!session) redirect("/login");
+  const session = await requirePageSession();
   if (!config.features.dailyInventory) redirect("/");
 
   const resolved = await searchParams;
   const today = businessToday();
   const rawDate = resolved.date;
-  const date = rawDate && /^\d{4}-\d{2}-\d{2}$/.test(rawDate) ? rawDate : today;
+  const date = rawDate && isBusinessDate(rawDate) ? rawDate : today;
   const slug = resolved.categoria;
 
   // Categorías raíz que el usuario puede ver
@@ -108,7 +107,10 @@ export default async function InventarioDiarioPage({
 
   const products = await prisma.product.findMany({
     where: { active: true, categoryId: { in: catIds } },
-    include: { category: { select: { name: true, slug: true } } },
+    select: {
+      id: true, name: true, unit: true, currentStock: true, bottleLevel: true, reserveBottles: true, shotsCopeo: true,
+      category: { select: { name: true, slug: true } },
+    },
     // Orden por subcategoría según el inventario físico, luego nombre.
     orderBy: [{ category: { sortOrder: "asc" } }, { name: "asc" }],
   });

@@ -11,15 +11,29 @@ Sistema web de gestión de inventario para cualquier negocio que maneje insumos 
   **SQLite real** (no mocks): `vitest.global-setup.ts` crea una base plantilla con `prisma db push`
   y cada archivo trabaja sobre su copia. Su primer import debe ser `@/test/db`, que fija
   `TURSO_DATABASE_URL` antes de que cargue `@/lib/db`. Nunca tocan `inventario.db` ni Turso.
+- `pnpm test:e2e` — Playwright contra el build de producción (correr antes `pnpm build`), en modo
+  standalone y con una SQLite efímera (`e2e/`). `E2E_CHANNEL=chrome` usa el Chrome instalado.
+- `pnpm test:coverage` — Lo mismo con cobertura. El CI falla si baja del umbral de
+  `vitest.config.ts`; al subir la cobertura se sube el umbral, nunca se baja.
+- `pnpm test:mutation` — Stryker sobre stock, jornada, botellas, fechas y permisos (~2 min, fuera
+  del CI). Correrlo al tocar esos archivos. Con fast-check, `fc.assert` siempre lleva `await`.
+- `node scripts/perf/seed-perf.mjs` y `node scripts/perf/measure.mjs` — Base local de volumen
+  (2 000 productos, 500 000 movimientos) y tiempos de las pantallas con el build de producción.
+- `node scripts/reconcile-stock.mjs` — Conciliación de stock, solo lectura (`--json` para comparar).
+- `node scripts/restore-drill.mjs <backup.sql>` — Simulacro de restauración en un archivo temporal.
 - `pnpm docs:pdf` — Regenera `DOCUMENTACION_COMPLETA_DEL_PROYECTO.pdf` y `MANUAL_DE_USUARIO.pdf`
   desde sus `.md` (Chrome o Edge headless; `CHROME_PATH` para otro). Correrlo en el mismo cambio
   que toque esos `.md` o `docs/img/`.
 - CI (`.github/workflows/ci.yml`) en cada PR y push a `main`: `tsc`, ESLint con **0 errores**,
-  Vitest, `pnpm build` y `pnpm audit --prod --audit-level critical`. Sin secretos: SQLite vacía.
+  Vitest con cobertura, `pnpm build` y `pnpm audit --prod --audit-level critical`. Sin secretos: SQLite vacía.
   Un segundo job, **Integración con Nómina**, levanta las dos aplicaciones en modo integrado con
   la rama `main` de Nómina Xpress y corre sus pruebas de `e2e-integracion/` (entrada desde Nómina,
   permisos por rol y revocación de sesión). Si falla sin que Nómina haya cambiado, el contrato
   lo rompió el cambio de este repositorio.
+  El job **Secretos (gitleaks)** revisa todo el historial de la rama (`.gitleaks.toml`,
+  `docs/SECRETOS.md`).
+- Dependencias transitivas vulnerables: se fijan en `overrides` de `pnpm-workspace.yaml`, nunca
+  en `package.json` (Dependabot pierde esas reglas y sus PR fallan).
 - `npx prisma generate` — Regenerar cliente Prisma tras cambios de schema
 - `npx prisma db push` — Aplicar schema a la DB (dev local)
 - `npx tsx prisma/seed.ts` — Insertar datos iniciales (categorías + usuarios demo por rol)
@@ -48,6 +62,9 @@ AUTH_MODE=integrated  → Sin login, valida JWT de cookie de Nomina Xpress
 ### Next.js 16 — Convenciones importantes
 
 - El middleware en Next.js 16 es `src/proxy.ts` (no `middleware.ts` en la raíz)
+- **CSP con nonce:** `src/proxy.ts` genera uno por petición de página y `src/lib/csp.ts` define la
+  política. Sin `unsafe-inline` ni `unsafe-eval` en scripts: todo `<script>` en línea necesita el
+  nonce del layout raíz. La API y los archivos reciben la política base desde `next.config.ts`.
 - Prisma 7 no soporta `url` en `schema.prisma` — la URL va en `prisma.config.ts`
 - El cliente Prisma se inicializa con adapter y está en `src/generated/prisma/`
 
@@ -112,6 +129,10 @@ concede por rol/clave global.
 revocársela); en standalone viene en el preset de ADMIN y es revocable desde la UI de roles.
 Ver `docs/nomina-spec-permiso-movements-edit.md`.
 
+**Los respaldos por rol exigen acceso vigente** (`isAdminRole` incluye `canAccessInventory`): un
+ADMIN desactivado conserva su rol en la sesión y no debe operar nada. Cada página del panel
+empieza con `requirePageSession()` (`src/lib/page-guard.ts`).
+
 **Descartar/editar el conteo inicial de una jornada ABIERTA** se gobierna por la clave
 `:edit` de la categoría (misma que "Reabrir/editar"), vía `canDailyCategory(user, slug,
 "edit")` — no por un gate de rol aparte. Cualquiera con "Reabrir/editar" de la categoría
@@ -122,12 +143,22 @@ standalone los permisos efectivos se resuelven en `src/lib/roles.ts`
 (`resolveUserPermissions`: rol base ∪ rol personalizado ∪ grant − revoke); en modo
 integrated llegan firmados en el JWT de Nómina Xpress.
 
+**Login standalone** (`src/lib/login.ts`): límite de intentos en `LoginThrottle`
+(`login-throttle.ts`), contado **antes** de comparar la clave, y bcrypt siempre. Toda clave nueva
+pasa por `password.ts` (mínimo 10 caracteres). El JWT lleva una huella de la clave: cambiarla
+cierra las sesiones de ese usuario.
+
+**Techo de delegación** (`src/lib/delegation.ts`): toda ruta que cree o cambie usuarios, roles o
+permisos pasa por `targetError` / `grantError`, y deja su auditoría en la misma transacción con
+`auditInTx`.
+
 **Verificación de sesión contra Nómina (modo integrated, I-H1b).** El callback `jwt()` de
 `auth.config.ts` llama `applyNominaSession()` (`src/lib/session-check.ts`): pregunta a
 `${NOMINA_APP_URL}/api/inventory-permissions/session` si la sesión sigue vigente y por los
 permisos actuales, como mucho una vez por minuto por sesión. `{ valid: false }` cierra la
 sesión (usuario desactivado o con la clave o el rol cambiados en Nómina); si Nómina no
-responde, **falla abierta** con lo que trae el JWT y deja un aviso en el log. La consulta va
+responde, **falla abierta** con lo último que respondió sobre esa sesión (o el JWT), no vuelve a
+preguntar en 15 s y deja un aviso en el log. La consulta va
 cifrada con `NEXTAUTH_SECRET` y `SESSION_CHECK_SALT`, que debe ser idéntica en Nómina.
 
 ## Sistema de Diseño
@@ -160,18 +191,35 @@ cifrada con `NEXTAUTH_SECRET` y `SESSION_CHECK_SALT`, que debe ser idéntica en 
 | `NOMINA_APP_URL` | URL de Nomina Xpress (server-side: redirects y verificación de sesión) |
 | `NEXT_PUBLIC_NOMINA_APP_URL` | URL de Nomina Xpress (client-side, para links) |
 | `BLOB_READ_WRITE_TOKEN` | Token Vercel Blob (server-only) |
+| `CRON_SECRET` | Protege la purga mensual de auditoría (`/api/cron/audit-purge`) |
+
+El servidor las valida al arrancar (`src/lib/env.ts`). Una variable nueva se agrega a `ENV_KEYS`
+y a `.env.example`; `env.test.ts` lo exige.
 
 ## Reglas No Negociables
 
 1. **TypeScript strict sin `any`.** El contrato de integración depende de tipos correctos en el JWT payload.
 2. **`currentStock` solo se modifica dentro de una transacción Prisma** que también crea el `StockMovement`. Nunca actualizar el stock sin registro del movimiento.
+   **Leer, validar y escribir van juntos en `writeTx` (`src/lib/write-tx.ts`) y lo primero es
+   `lockRow`** (toma el turno); si se lee antes, dos peticiones simultáneas ven el mismo stock.
+   Para responder un error desde dentro se lanza `HttpError`, que revierte todo. Qué le hace al
+   stock cada movimiento manual está en `src/lib/stock.ts`. Lo cuida `concurrency.db.test.ts`.
+   En una transacción se escribe en bloque (`createMany`, `bulkUpdate` de `src/lib/bulk-update.ts`),
+   nunca una consulta por producto: Turso corta las transacciones de más de ~5 s.
+   Toda cantidad se redondea a 3 decimales con `roundQty` (`src/lib/quantity.ts`) al entrar
+   (`quantityField`), al sumar y al guardar; nunca compares cantidades sin redondear.
    Lo vigilan `movements.db.test.ts` y `daily-inventory.db.test.ts` (reglas RN-I01 a RN-I08): toda ruta
    nueva que mueva stock agrega ahí su caso, con la comprobación `expectLedger` (stock = partida + Σ movimientos).
 3. **No crear tabla de usuarios en modo integrated.** `userId` y `userName` en movimientos son strings copiados del JWT, no foreign keys.
 4. **Verificar permisos explícitamente en cada API route** — el proxy no protege llamadas directas a `/api`.
+   Toda ruta nueva se declara en `src/test/route-matrix.ts` con los roles que admite; sin eso la
+   prueba falla. Corre en los dos modos: 401 sin sesión y 403 sin permiso.
    **Todo cuerpo pasa por Zod:** `parseBody(req, schema)` de `@/lib/api-body` (nunca
    `await req.json() as {...}`, que no valida). El schema fija los tipos; las reglas de negocio
-   y sus mensajes siguen en la ruta. `src/app/api/__tests__/api-contract.test.ts` lo exige.
+   y sus mensajes siguen en la ruta.
+   Todo método se exporta como `export const POST = apiRoute(handlePost)`: un fallo inesperado
+   responde un código que también queda en el log. Los errores se registran con `reportError`
+   (`src/lib/error-report.ts`), nunca con `console.error(err)`: los de Prisma traen datos. `src/app/api/__tests__/api-contract.test.ts` lo exige.
 5. **El `NEXTAUTH_SECRET` debe ser idéntico al de Nomina Xpress en modo integrated.**
 6. **El logout en modo integrated redirige al endpoint de logout de Nomina Xpress.**
 7. **Prisma 7**: no hay `url` en `schema.prisma`, va en `prisma.config.ts`. El cliente requiere adapter.

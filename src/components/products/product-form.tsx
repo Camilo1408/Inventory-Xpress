@@ -9,6 +9,7 @@ import { Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectTrig
 import { ImageUpload } from "./image-upload";
 import { BOTTLE_LEVELS, isBottleLevel, isBottleTrackedSlug } from "@/lib/bottle";
 import { toast } from "sonner";
+import { parseNumericValue } from "@/lib/numeric";
 
 interface Category {
   id: string;
@@ -69,7 +70,7 @@ export function ProductForm({ categories, initialData }: ProductFormProps) {
       name: name.trim(),
       categoryId: (categoryId === "__none__" || !categoryId) ? null : categoryId,
       unit,
-      minStock: parseFloat(minStock) || 0,
+      minStock: parseNumericValue(minStock) || 0,
       imageUrl: imageUrl || null,
       alertBottleLevel: showBottleAlert && alertBottleLevel !== "__default__" ? alertBottleLevel : null,
     };

@@ -72,7 +72,9 @@ model StockMovement {
   source               String?
 
   @@unique([dailyInventoryItemId, source])
-  @@index([productId])
+  // Cubriente: responde sin tocar la tabla el stock de apertura, el día de una jornada, el
+  // historial de un producto y las sumas de los reportes (medición en DOCUMENTACION §12.5).
+  @@index([productId, createdAt, source, type, quantity])
   @@index([userId])
   @@index([createdAt])
 }
@@ -142,7 +144,7 @@ model DailyInventoryItem {
   updatedAt        DateTime       @updatedAt
 
   @@unique([dailyInventoryId, productId])
-  @@index([dailyInventoryId])
+  @@index([productId])
 }
 
 // Solo presente en modo standalone
@@ -178,4 +180,17 @@ model Role {
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt
   users       User[]
+}
+
+// Contadores de intentos fallidos de inicio de sesión (solo modo standalone). Ver
+// src/lib/login-throttle.ts. Clave: "u:<usuario>" o "u:<usuario>|ip:<ip>".
+model LoginThrottle {
+  key           String    @id
+  failures      Int       @default(0)
+  windowStart   DateTime
+  lockedUntil   DateTime?
+  lockCount     Int       @default(0)
+  lastFailureAt DateTime
+
+  @@index([lastFailureAt])
 }

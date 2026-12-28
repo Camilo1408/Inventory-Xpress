@@ -1,11 +1,11 @@
-import { auth } from "@/lib/auth";
+import { requirePageSession } from "@/lib/page-guard";
 import { prisma } from "@/lib/db";
 import { redirect } from "next/navigation";
 import { Prisma } from "@/generated/prisma";
 import { Badge } from "@/components/ui/badge";
 import { canViewAudit } from "@/lib/permissions";
-import { purgeOldAudit } from "@/lib/audit";
-import { formatDate } from "@/lib/utils";
+import { formatDate, parsePage } from "@/lib/utils";
+import { businessRangeFilter, isBusinessDate } from "@/lib/dates";
 import { AuditFilters } from "./audit-filters";
 
 const ACTION_LABEL: Record<string, string> = {
@@ -20,6 +20,20 @@ const ACTION_LABEL: Record<string, string> = {
   "category.create": "Categoría creada",
   "category.permissions.autocreate": "Permisos auto-creados",
   "access.denied": "Acceso denegado",
+  "auth.login_failed": "Inicio de sesión fallido",
+  "auth.unlock": "Inicio de sesión desbloqueado",
+  "user.create": "Usuario creado",
+  "user.edit": "Usuario editado",
+  "role.create": "Rol creado",
+  "role.edit": "Rol editado",
+  "role.delete": "Rol eliminado",
+  "product.create": "Producto creado",
+  "product.edit": "Producto editado",
+  "product.delete": "Producto borrado",
+  "category.edit": "Categoría editada",
+  "category.delete": "Categoría eliminada",
+  "profile.edit": "Datos de acceso propios",
+  "audit.purge": "Purga de auditoría",
 };
 
 const ACTION_BADGE: Record<string, string> = {
@@ -34,6 +48,19 @@ const ACTION_BADGE: Record<string, string> = {
   "category.create": "bg-violet-100 text-violet-700 border-0",
   "category.permissions.autocreate": "bg-violet-100 text-violet-700 border-0",
   "access.denied": "bg-red-100 text-red-700 border-0",
+  "auth.login_failed": "bg-red-100 text-red-700 border-0",
+  "auth.unlock": "bg-amber-100 text-amber-700 border-0",
+  "user.create": "bg-violet-100 text-violet-700 border-0",
+  "user.edit": "bg-amber-100 text-amber-700 border-0",
+  "role.create": "bg-violet-100 text-violet-700 border-0",
+  "role.edit": "bg-amber-100 text-amber-700 border-0",
+  "role.delete": "bg-red-100 text-red-700 border-0",
+  "product.create": "bg-violet-100 text-violet-700 border-0",
+  "product.edit": "bg-amber-100 text-amber-700 border-0",
+  "product.delete": "bg-red-100 text-red-700 border-0",
+  "category.edit": "bg-amber-100 text-amber-700 border-0",
+  "category.delete": "bg-red-100 text-red-700 border-0",
+  "profile.edit": "bg-amber-100 text-amber-700 border-0",
 };
 
 export default async function AuditoriaPage({
@@ -43,15 +70,11 @@ export default async function AuditoriaPage({
     page?: string; q?: string; user?: string; action?: string; result?: string; from?: string; to?: string;
   }>;
 }) {
-  const session = await auth();
-  if (!session) redirect("/login");
+  const session = await requirePageSession();
   if (!canViewAudit(session.user)) redirect("/");
 
-  // Mantener la tabla acotada a 6 meses en cada visita al panel.
-  await purgeOldAudit().catch(() => 0);
-
   const sp = await searchParams;
-  const page = Math.max(1, parseInt(sp.page ?? "1"));
+  const page = parsePage(sp.page);
   const limit = 30;
 
   // Construir el filtro a partir de los parámetros de búsqueda.
@@ -59,12 +82,9 @@ export default async function AuditoriaPage({
   if (sp.action) where.action = sp.action;
   if (sp.result) where.result = sp.result;
   if (sp.user) where.userName = sp.user;
-  if (sp.from || sp.to) {
-    where.createdAt = {
-      ...(sp.from && { gte: new Date(sp.from) }),
-      ...(sp.to && { lte: new Date(`${sp.to}T23:59:59.999`) }),
-    };
-  }
+  // Fechas de jornada (6:00 a 5:59). Una fecha mal escrita en la dirección se ignora.
+  const validDate = (d?: string) => (d && isBusinessDate(d) ? d : undefined);
+  where.createdAt = businessRangeFilter(validDate(sp.from), validDate(sp.to));
   if (sp.q?.trim()) {
     const q = sp.q.trim();
     where.OR = [
@@ -82,7 +102,7 @@ export default async function AuditoriaPage({
       take: limit,
     }),
     prisma.auditLog.count({ where }),
-    prisma.auditLog.findMany({ distinct: ["userName"], select: { userName: true } }),
+    prisma.auditLog.groupBy({ by: ["userName"] }),
     // Directorio de usuarios con acceso a inventario (modo standalone: tabla User).
     // En modo integrado esta tabla está vacía y los usuarios vienen del JWT de Nómina.
     prisma.user.findMany({ where: { active: true }, select: { name: true, username: true } }),

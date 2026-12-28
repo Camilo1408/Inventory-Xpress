@@ -3,6 +3,7 @@ import { auth } from "@/lib/auth";
 import { prisma } from "@/lib/db";
 import { isAdminRole } from "@/lib/permissions";
 import { buildPermissionRegistry } from "@/lib/permission-registry";
+import { apiRoute } from "@/lib/route-errors";
 
 /**
  * GET /api/inventory-permissions
@@ -14,7 +15,7 @@ import { buildPermissionRegistry } from "@/lib/permission-registry";
  * Pensado para que Nómina lo consulte (pull) y reconcilie permisos —especialmente
  * tras crear categorías nuevas— además del push best-effort al crearlas.
  */
-export async function GET() {
+async function handleGet() {
   const session = await auth();
   if (!session) return NextResponse.json({ error: "No autorizado" }, { status: 401 });
   // Solo roles administrativos pueden inspeccionar el registro de permisos.
@@ -30,3 +31,5 @@ export async function GET() {
 
   return NextResponse.json(buildPermissionRegistry(roots));
 }
+
+export const GET = apiRoute(handleGet);

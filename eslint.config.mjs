@@ -17,6 +17,7 @@ const eslintConfig = defineConfig([
     "src/generated/**",
     // Copias del repo que crean las sesiones de Claude Code (worktrees): no son fuente.
     ".claude/**",
+    ".stryker-tmp/**",
   ]),
 ]);
 

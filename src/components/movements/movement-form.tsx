@@ -12,6 +12,7 @@ import { toast } from "sonner";
 import { ChevronDown, Search, X, Ban } from "lucide-react";
 import { isBottleTrackedSlug, isBottleLevel, bottleStock, emptyOpenBottle, type BottleLevel } from "@/lib/bottle";
 import { BottleLevelSelector, BottleLevelBadge, ReserveCounter } from "@/components/inventario/bottle-level-selector";
+import { createSubmissionKeys } from "@/lib/submission-key";
 import { sanitizeNumericInput, parseNumericValue, numericFieldProps } from "@/lib/numeric";
 
 interface Product {
@@ -185,6 +186,7 @@ export function MovementForm({ products, canAdjust }: { products: Product[]; can
   const [quantity, setQuantity]       = useState("");
   const [notes, setNotes]             = useState("");
   const [loading, setLoading]         = useState(false);
+  const [submissionKeys]              = useState(createSubmissionKeys);
 
   // Estado botella
   const [bottleLevel, setBottleLevel]     = useState<BottleLevel | null>(null);
@@ -218,36 +220,45 @@ export function MovementForm({ products, canAdjust }: { products: Product[]; can
     setReserveBottles(0);
   }
 
+  /** Envía el movimiento. Devuelve el producto actualizado, o null si no se pudo confirmar. */
+  async function send(payload: Record<string, unknown>) {
+    setLoading(true);
+    try {
+      const res = await fetch("/api/movements", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ ...payload, idempotencyKey: submissionKeys.keyFor(payload) }),
+      });
+      const data = (await res.json()) as { error?: string; product?: { currentStock: number } };
+      if (res.ok && data.product) {
+        submissionKeys.confirm();
+        resetForm();
+        router.refresh();
+        return data.product;
+      }
+      toast.error(data.error ?? "Error al registrar movimiento");
+    } catch {
+      // Sin respuesta no se sabe si llegó. Reintentar es seguro: lleva la misma clave.
+      toast.error("No hubo respuesta. Vuelve a tocar «Registrar movimiento»: no se registrará dos veces.");
+    } finally {
+      setLoading(false);
+    }
+    return null;
+  }
+
   // ── Submit para productos de BOTELLA ────────────────────────────────────────
   async function handleBottleSubmit() {
-    setLoading(true);
-    const res = await fetch("/api/movements", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        productId,
-        type: bottleType,
-        ...(bottleType === "BOTTLE_ADJUST"
-          ? { bottleLevel, reserveBottles }
-          : { quantity: Math.ceil(parseNumericValue(quantity) || 0) }),
-        notes: notes.trim() || undefined,
-      }),
+    const product = await send({
+      productId,
+      type: bottleType,
+      ...(bottleType === "BOTTLE_ADJUST"
+        ? { bottleLevel, reserveBottles }
+        : { quantity: Math.ceil(parseNumericValue(quantity) || 0) }),
+      notes: notes.trim() || undefined,
     });
-    const data = await res.json() as {
-      error?: string;
-      product?: { currentStock: number; bottleLevel?: string | null; reserveBottles?: number | null };
-    };
-    setLoading(false);
-
-    if (res.ok && data.product) {
-      const total = data.product.currentStock;
-      toast.success(
-        `Registrado. Disponibles: ${total} botella${total !== 1 ? "s" : ""}`
-      );
-      resetForm();
-      router.refresh();
-    } else {
-      toast.error(data.error ?? "Error al registrar movimiento");
+    if (product) {
+      const total = product.currentStock;
+      toast.success(`Registrado. Disponibles: ${total} botella${total !== 1 ? "s" : ""}`);
     }
   }
 
@@ -262,24 +273,9 @@ export function MovementForm({ products, canAdjust }: { products: Product[]; can
       toast.error("Cantidad inválida");
       return;
     }
-    setLoading(true);
-    const res = await fetch("/api/movements", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ productId, type: numericType, quantity: qty, notes: notes.trim() || undefined }),
-    });
-    const data = await res.json() as { error?: string; product?: { currentStock: number } };
-    setLoading(false);
-
-    if (res.ok) {
-      toast.success(
-        `Movimiento registrado. Stock: ${data.product ? formatStock(data.product.currentStock, selectedProduct?.unit ?? "") : ""}`
-      );
-      resetForm();
-      router.refresh();
-    } else {
-      toast.error(data.error ?? "Error al registrar movimiento");
-    }
+    const unit = selectedProduct?.unit ?? "";
+    const product = await send({ productId, type: numericType, quantity: qty, notes: notes.trim() || undefined });
+    if (product) toast.success(`Movimiento registrado. Stock: ${formatStock(product.currentStock, unit)}`);
   }
 
   async function handleSubmit(e: React.FormEvent) {

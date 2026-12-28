@@ -5,8 +5,8 @@
 name: CI
 
 on:
+  # Sin filtro de rama: también corre en los PR encadenados (los que se basan en otro PR).
   pull_request:
-    branches: [main]
   push:
     branches: [main]
   workflow_dispatch:
@@ -55,14 +55,97 @@ jobs:
       - name: Lint (ESLint, 0 errores)
         run: pnpm exec eslint .
 
-      - name: Pruebas (Vitest)
-        run: pnpm test
+      # Falla si la cobertura de líneas baja del umbral de vitest.config.ts.
+      - name: Pruebas con cobertura (Vitest)
+        run: pnpm test:coverage
 
       - name: Build de producción
         run: pnpm build
 
       - name: Dependencias de producción sin vulnerabilidades críticas
         run: pnpm audit --prod --audit-level critical
+
+  secretos:
+    # Revisa todo el historial de la rama, no solo el estado final: el repositorio es público y
+    # un secreto agregado y borrado en el mismo PR también queda divulgado.
+    name: Secretos (gitleaks)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      GITLEAKS_VERSION: 8.30.1
+      GITLEAKS_SHA256: 551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Instalar gitleaks (versión y suma fijas)
+        run: |
+          curl -sSfL -o "$RUNNER_TEMP/gitleaks.tar.gz" "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz"
+          echo "${GITLEAKS_SHA256}  ${RUNNER_TEMP}/gitleaks.tar.gz" | sha256sum --check
+          tar -xzf "$RUNNER_TEMP/gitleaks.tar.gz" -C "$RUNNER_TEMP" gitleaks
+
+      # Prueba de la compuerta: si la regla propia deja de detectar, el job falla.
+      - name: La regla propia detecta una clave en un documento
+        run: |
+          mkdir "$RUNNER_TEMP/muestra"
+          echo "Entrar con Fulano / Mengano123" > "$RUNNER_TEMP/muestra/guia.md"
+          if "$RUNNER_TEMP/gitleaks" dir "$RUNNER_TEMP/muestra" --config .gitleaks.toml --redact --no-banner; then
+            echo "gitleaks no detectó la clave de muestra"; exit 1
+          fi
+
+      # --redact: el registro del CI es público y nunca debe mostrar el valor.
+      - name: Buscar secretos
+        run: '"$RUNNER_TEMP/gitleaks" git . --config .gitleaks.toml --redact --no-banner --verbose'
+
+  e2e:
+    # Pruebas de navegador contra el build de producción en modo standalone, con una SQLite
+    # efímera y los usuarios demo públicos. Sin secretos.
+    name: E2E (Playwright)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      TURSO_DATABASE_URL: file:./e2e.db
+      NEXTAUTH_SECRET: ci-only-not-a-real-secret-000000000000
+      NEXTAUTH_URL: http://localhost:3180
+      NEXT_PUBLIC_FEATURE_COCKTAILS: "true"
+      NEXT_PUBLIC_FEATURE_DAILY_INV: "true"
+      NEXT_TELEMETRY_DISABLED: "1"
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: "pnpm"
+
+      - name: Instalar dependencias
+        run: pnpm install --frozen-lockfile
+
+      - name: Instalar Chromium
+        run: pnpm exec playwright install --with-deps chromium
+
+      - name: Build de producción
+        run: pnpm build
+
+      - name: Pruebas E2E
+        run: pnpm test:e2e
+
+      - name: Guardar el informe si algo falla
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-report-e2e
+          path: |
+            playwright-report/
+            test-results/
+          retention-days: 7
 
   integracion:
     # Fase 2: las dos aplicaciones reales en modo integrado (cookie compartida, verificación

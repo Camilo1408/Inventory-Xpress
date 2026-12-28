@@ -1,4 +1,4 @@
-import { auth } from "@/lib/auth";
+import { requirePageSession } from "@/lib/page-guard";
 import { prisma } from "@/lib/db";
 import { redirect } from "next/navigation";
 import { canManageUsers } from "@/lib/permissions";
@@ -14,8 +14,7 @@ import {
 import { RolesClient } from "./roles-client";
 
 export default async function RolesPage() {
-  const session = await auth();
-  if (!session) redirect("/login");
+  const session = await requirePageSession();
   if (!config.features.userManagement) redirect("/");
   if (!canManageUsers(session.user)) redirect("/");
 

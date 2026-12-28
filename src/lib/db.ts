@@ -6,7 +6,7 @@ function createPrismaClient() {
     url: process.env.TURSO_DATABASE_URL!,
     authToken: process.env.TURSO_AUTH_TOKEN,
   });
-  return new PrismaClient({ adapter });
+  return new PrismaClient({ errorFormat: "minimal", adapter });
 }
 
 const globalForPrisma = globalThis as unknown as { prisma: PrismaClient };

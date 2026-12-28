@@ -1,12 +1,11 @@
-import { auth } from "@/lib/auth";
+import { requirePageSession } from "@/lib/page-guard";
 import { prisma } from "@/lib/db";
 import { redirect, notFound } from "next/navigation";
 import { canEditProducts } from "@/lib/permissions";
 import { ProductForm } from "@/components/products/product-form";
 
 export default async function EditarProductoPage({ params }: { params: Promise<{ id: string }> }) {
-  const session = await auth();
-  if (!session) redirect("/login");
+  const session = await requirePageSession();
   if (!canEditProducts(session.user)) redirect("/productos");
 
   const { id } = await params;

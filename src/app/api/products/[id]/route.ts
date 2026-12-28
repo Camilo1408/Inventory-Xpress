@@ -3,6 +3,11 @@ import { auth } from "@/lib/auth";
 import { prisma } from "@/lib/db";
 import { canEditProducts, canDeleteProducts, canHardDeleteProducts, canAccessInventory } from "@/lib/permissions";
 import { isBottleLevel } from "@/lib/bottle";
+import { roundQty } from "@/lib/quantity";
+import { auditInTx } from "@/lib/audit";
+import { HttpError } from "@/lib/http-error";
+import { apiRoute, handleHttpErrors } from "@/lib/route-errors";
+import { lockRow, writeTx, type Tx } from "@/lib/write-tx";
 import { z } from "zod";
 import { parseBody } from "@/lib/api-body";
 
@@ -10,13 +15,13 @@ const updateProductSchema = z.object({
   name: z.string().optional(),
   categoryId: z.string().optional(),
   unit: z.string().optional(),
-  minStock: z.number().min(0, "El stock mínimo no puede ser negativo").optional(),
+  minStock: z.number().min(0, "El stock mínimo no puede ser negativo").transform(roundQty).optional(),
   imageUrl: z.string().nullish(),
   active: z.boolean().optional(),
   alertBottleLevel: z.string().nullish(),
 });
 
-export async function GET(_req: Request, { params }: { params: Promise<{ id: string }> }) {
+async function handleGet(_req: Request, { params }: { params: Promise<{ id: string }> }) {
   const session = await auth();
   if (!session) return NextResponse.json({ error: "No autorizado" }, { status: 401 });
   if (!canAccessInventory(session.user)) {
@@ -33,7 +38,7 @@ export async function GET(_req: Request, { params }: { params: Promise<{ id: str
   return NextResponse.json({ product });
 }
 
-export async function PATCH(req: Request, { params }: { params: Promise<{ id: string }> }) {
+async function handlePatch(req: Request, { params }: { params: Promise<{ id: string }> }) {
   const session = await auth();
   if (!session) return NextResponse.json({ error: "No autorizado" }, { status: 401 });
 
@@ -53,24 +58,80 @@ export async function PATCH(req: Request, { params }: { params: Promise<{ id: st
     return NextResponse.json({ error: "Sin permiso" }, { status: 403 });
   }
 
-  const product = await prisma.product.update({
-    where: { id },
-    data: {
-      ...(body.name !== undefined && { name: body.name.trim() }),
-      ...(body.categoryId !== undefined && { categoryId: body.categoryId }),
-      ...(body.unit !== undefined && { unit: body.unit.trim() }),
-      ...(body.minStock !== undefined && { minStock: body.minStock }),
-      ...(body.imageUrl !== undefined && { imageUrl: body.imageUrl }),
-      ...(body.active !== undefined && { active: body.active }),
-      ...(body.alertBottleLevel !== undefined && { alertBottleLevel: isBottleLevel(body.alertBottleLevel) ? body.alertBottleLevel : null }),
-    },
-    include: { category: { select: { id: true, name: true } } },
-  });
+  if (body.name?.trim() === "" || body.unit?.trim() === "") {
+    return NextResponse.json({ error: "El nombre y la unidad no pueden quedar vacíos" }, { status: 400 });
+  }
+  const { categoryId } = body;
 
-  return NextResponse.json({ product });
+  return handleHttpErrors(async () => {
+    const product = await writeTx(async (tx) => {
+      const before = await lockProduct(tx, id);
+      if (categoryId !== undefined && categoryId !== before.categoryId) {
+        const category = await tx.category.findUnique({ where: { id: categoryId }, select: { id: true } });
+        if (!category) throw new HttpError(400, "La categoría no existe");
+      }
+      const updated = await tx.product.update({
+        where: { id },
+        data: {
+          ...(body.name !== undefined && { name: body.name.trim() }),
+          ...(categoryId !== undefined && { categoryId }),
+          ...(body.unit !== undefined && { unit: body.unit.trim() }),
+          ...(body.minStock !== undefined && { minStock: body.minStock }),
+          ...(body.imageUrl !== undefined && { imageUrl: body.imageUrl }),
+          ...(body.active !== undefined && { active: body.active }),
+          ...(body.alertBottleLevel !== undefined && { alertBottleLevel: isBottleLevel(body.alertBottleLevel) ? body.alertBottleLevel : null }),
+        },
+        include: { category: { select: { id: true, name: true } } },
+      });
+      const changes = describeChanges(before, updated);
+      if (changes) {
+        await auditInTx(tx, {
+          action: "product.edit", entityType: "Product", entityId: id,
+          categoryId: updated.categoryId, categoryName: updated.category?.name, ...actor(session.user),
+          summary: `Editó el producto "${updated.name}": ${changes}`,
+        });
+      }
+      return updated;
+    });
+    return NextResponse.json({ product });
+  });
 }
 
-export async function DELETE(req: Request, { params }: { params: Promise<{ id: string }> }) {
+const actor = (user: { id: string; name?: string | null; username: string }) => ({
+  userId: user.id,
+  userName: user.name ?? user.username,
+});
+
+/** Toma el turno de escritura y lee el producto con su categoría. */
+async function lockProduct(tx: Tx, id: string) {
+  await lockRow(tx, "Product", id);
+  const product = await tx.product.findUnique({
+    where: { id },
+    include: { category: { select: { id: true, name: true } } },
+  });
+  if (!product) throw new HttpError(404, "Producto no encontrado");
+  return product;
+}
+
+type ProductSnapshot = Awaited<ReturnType<typeof lockProduct>>;
+
+/** Qué cambió, para la auditoría. Vacío si se guardó sin cambios. */
+function describeChanges(before: ProductSnapshot, after: ProductSnapshot): string {
+  const changes: string[] = [];
+  const add = (label: string, from: unknown, to: unknown) => {
+    if (from !== to) changes.push(`${label} ${from ?? "ninguno"} → ${to ?? "ninguno"}`);
+  };
+  add("nombre", before.name, after.name);
+  add("categoría", before.category?.name, after.category?.name);
+  add("unidad", before.unit, after.unit);
+  add("stock mínimo", before.minStock, after.minStock);
+  add("nivel de alerta", before.alertBottleLevel, after.alertBottleLevel);
+  if (before.imageUrl !== after.imageUrl) changes.push("imagen");
+  if (before.active !== after.active) changes.push(after.active ? "reactivado" : "desactivado");
+  return changes.join(", ");
+}
+
+async function handleDelete(req: Request, { params }: { params: Promise<{ id: string }> }) {
   const session = await auth();
   if (!session) return NextResponse.json({ error: "No autorizado" }, { status: 401 });
 
@@ -82,29 +143,48 @@ export async function DELETE(req: Request, { params }: { params: Promise<{ id: s
     if (!canHardDeleteProducts(session.user)) {
       return NextResponse.json({ error: "Sin permiso para borrado permanente" }, { status: 403 });
     }
-    const [movements, dailyItems] = await Promise.all([
-      prisma.stockMovement.count({ where: { productId: id } }),
-      prisma.dailyInventoryItem.count({ where: { productId: id } }),
-    ]);
-    if (movements > 0 || dailyItems > 0) {
-      return NextResponse.json(
-        {
-          error: "El producto tiene historial y no puede borrarse permanentemente. Desactívalo para conservar la trazabilidad.",
-          code: "HAS_HISTORY",
-          movements,
-          dailyItems,
-        },
-        { status: 409 }
-      );
-    }
-    await prisma.product.delete({ where: { id } });
-    return NextResponse.json({ ok: true, deleted: true });
+    return handleHttpErrors(async () => {
+      await writeTx(async (tx) => {
+        const product = await lockProduct(tx, id);
+        const movements = await tx.stockMovement.count({ where: { productId: id } });
+        const dailyItems = await tx.dailyInventoryItem.count({ where: { productId: id } });
+        if (movements > 0 || dailyItems > 0) {
+          throw new HttpError(
+            409,
+            "El producto tiene historial y no puede borrarse permanentemente. Desactívalo para conservar la trazabilidad.",
+            { code: "HAS_HISTORY", movements, dailyItems },
+          );
+        }
+        await tx.product.delete({ where: { id } });
+        await auditInTx(tx, {
+          action: "product.delete", entityType: "Product", entityId: id,
+          categoryId: product.categoryId, categoryName: product.category?.name, ...actor(session.user),
+          summary: `Borró permanentemente el producto "${product.name}"`,
+        });
+      });
+      return NextResponse.json({ ok: true, deleted: true });
+    });
   }
 
   // ── Borrado lógico por defecto: desactivar para preservar historial ──
   if (!canDeleteProducts(session.user)) {
     return NextResponse.json({ error: "Sin permiso" }, { status: 403 });
   }
-  await prisma.product.update({ where: { id }, data: { active: false } });
-  return NextResponse.json({ ok: true });
+  return handleHttpErrors(async () => {
+    await writeTx(async (tx) => {
+      const product = await lockProduct(tx, id);
+      if (!product.active) return;
+      await tx.product.update({ where: { id }, data: { active: false } });
+      await auditInTx(tx, {
+        action: "product.edit", entityType: "Product", entityId: id,
+        categoryId: product.categoryId, categoryName: product.category?.name, ...actor(session.user),
+        summary: `Editó el producto "${product.name}": desactivado`,
+      });
+    });
+    return NextResponse.json({ ok: true });
+  });
 }
+
+export const GET = apiRoute(handleGet);
+export const PATCH = apiRoute(handlePatch);
+export const DELETE = apiRoute(handleDelete);

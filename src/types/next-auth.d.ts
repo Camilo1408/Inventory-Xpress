@@ -18,6 +18,8 @@ declare module "next-auth" {
     username: string;
     inventoryAccess: boolean;
     inventoryPermissions?: string[];
+    /** Solo standalone: huella de la clave con la que se abrió la sesión. */
+    passwordFingerprint?: string;
   }
 }
 
@@ -28,5 +30,7 @@ declare module "next-auth/jwt" {
     username: string;
     inventoryAccess: boolean;
     inventoryPermissions?: string[];
+    /** Solo standalone: huella de la clave con la que se abrió la sesión. */
+    passwordFingerprint?: string;
   }
 }

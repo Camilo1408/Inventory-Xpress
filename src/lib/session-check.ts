@@ -13,13 +13,18 @@
 // DEBE ser idéntica a SESSION_CHECK_SALT de Nómina (src/lib/session-state.ts).
 //
 // Falla abierta: si Nómina no responde o responde algo inesperado (un Nómina sin
-// este endpoint redirige a /login), la sesión sigue con lo que ya traía el JWT y
-// queda un aviso en el log. Solo una respuesta explícita { valid: false } la cierra.
+// este endpoint redirige a /login), vale la última respuesta conocida de esa sesión y, si no
+// hay, lo que traía el JWT; queda un aviso en el log. Solo una respuesta explícita
+// { valid: false } la cierra, y una sesión ya cerrada no se reabre porque Nómina se caiga.
+// Tras un fallo no se vuelve a preguntar durante RETRY_AFTER_MS: así una caída de Nómina no
+// deja cada pantalla del inventario esperando.
 
 import { encode, type JWT } from "next-auth/jwt";
 
 export const SESSION_CHECK_SALT = "nx.inventory-session-check";
 export const SESSION_CHECK_TTL_MS = 60_000;
+/** Pausa después de un fallo, para todas las sesiones de esta instancia. */
+export const RETRY_AFTER_MS = 15_000;
 const REQUEST_MAX_AGE_SECONDS = 120;
 const TIMEOUT_MS = 3_000;
 const MAX_CACHE_ENTRIES = 1_000;
@@ -44,9 +49,12 @@ const defaultDeps = (): Deps => ({
 
 const cache = new Map<string, { state: NominaSessionState; at: number }>();
 
+let pausedUntil = 0;
+
 /** Solo para pruebas. */
 export function clearSessionCheckCache() {
   cache.clear();
+  pausedUntil = 0;
 }
 
 function parseState(body: unknown): NominaSessionState | null {
@@ -71,7 +79,8 @@ function parseState(body: unknown): NominaSessionState | null {
 }
 
 /**
- * Pregunta a Nómina por la sesión. Devuelve null si no se pudo saber (falla abierta).
+ * Pregunta a Nómina por la sesión. Si no se pudo saber, devuelve lo último que respondió
+ * sobre ella, o null si no hay nada (falla abierta).
  */
 export async function fetchNominaSessionState(
   claims: { id: string; tenantId: string; sv: unknown },
@@ -85,6 +94,14 @@ export async function fetchNominaSessionState(
   const key = `${claims.tenantId}|${claims.id}|${String(claims.sv)}`;
   const hit = cache.get(key);
   if (hit && deps.now() - hit.at < SESSION_CHECK_TTL_MS) return hit.state;
+
+  const lastKnown = hit?.state ?? null;
+  if (deps.now() < pausedUntil) return lastKnown;
+  const unknown = (reason: string) => {
+    pausedUntil = deps.now() + RETRY_AFTER_MS;
+    console.warn(`[session-check] ${reason}: sesión sin verificar`);
+    return lastKnown;
+  };
 
   try {
     const bearer = await encode({
@@ -102,20 +119,15 @@ export async function fetchNominaSessionState(
     });
     const isJson = res.headers.get("content-type")?.includes("application/json");
     if (res.status !== 200 || !isJson) {
-      console.warn(`[session-check] Nómina respondió ${res.status}: sesión sin verificar`);
-      return null;
+      return unknown(`Nómina respondió ${res.status}`);
     }
     const state = parseState(await res.json());
-    if (!state) {
-      console.warn("[session-check] Respuesta de Nómina con otro formato: sesión sin verificar");
-      return null;
-    }
+    if (!state) return unknown("Respuesta de Nómina con otro formato");
     if (cache.size >= MAX_CACHE_ENTRIES) cache.clear();
     cache.set(key, { state, at: deps.now() });
     return state;
   } catch (err) {
-    console.warn(`[session-check] Nómina no respondió: sesión sin verificar (${(err as Error).message})`);
-    return null;
+    return unknown(`Nómina no respondió (${(err as Error).name})`);
   }
 }
 

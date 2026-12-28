@@ -2,18 +2,14 @@ import { cache } from "react";
 import { prisma } from "./db";
 
 /**
- * Productos numéricos candidatos a alerta de stock (activos con mínimo definido),
+ * Productos numéricos en alerta: activos, con mínimo definido y stock en el mínimo o por debajo,
  * con el nombre de su categoría, ordenados por nombre.
  *
- * Envuelto en `cache()` de React: dentro de una MISMA petición (render de layout
- * + página), esta consulta se ejecuta UNA sola vez y se comparte, en vez de
- * repetirse en el layout (badge) y en el dashboard (conteo + lista). El filtro
- * final `currentStock <= minStock` se hace en memoria porque Prisma no compara
- * dos columnas entre sí en el `where`.
+ * `cache()` de React: el layout (contador) y el panel comparten una sola consulta por petición.
  */
 export const getNumericAlertProducts = cache(async () => {
   return prisma.product.findMany({
-    where: { active: true, minStock: { gt: 0 } },
+    where: { active: true, minStock: { gt: 0 }, currentStock: { lte: prisma.product.fields.minStock } },
     select: {
       id: true,
       name: true,

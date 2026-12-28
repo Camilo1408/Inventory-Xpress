@@ -7,6 +7,7 @@ import {
   applyNominaSession,
   clearSessionCheckCache,
   fetchNominaSessionState,
+  RETRY_AFTER_MS,
   SESSION_CHECK_SALT,
   SESSION_CHECK_TTL_MS,
 } from "../session-check";
@@ -97,9 +98,39 @@ describe("fetchNominaSessionState", () => {
     });
     await expect(fetchNominaSessionState({ id: "u1", tenantId: "t1", sv: 2 }, d)).resolves.toBeNull();
     down = false;
+    clock += RETRY_AFTER_MS;
     await expect(fetchNominaSessionState({ id: "u1", tenantId: "t1", sv: 2 }, d)).resolves.toEqual(VALID);
     expect(fetchMock).toHaveBeenCalledTimes(2);
   });
+
+  it("[LIM] tras un fallo no vuelve a preguntar en 15 s, ni por otras sesiones: nadie espera de más", async () => {
+    const { deps: d, fetchMock } = deps(() => { throw new Error("TimeoutError"); });
+    for (const id of ["u1", "u2", "u1"]) await fetchNominaSessionState({ id, tenantId: "t1", sv: 2 }, d);
+    clock += RETRY_AFTER_MS - 1;
+    await fetchNominaSessionState({ id: "u3", tenantId: "t1", sv: 2 }, d);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    clock += 1;
+    await fetchNominaSessionState({ id: "u3", tenantId: "t1", sv: 2 }, d);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it.each([["revocada", { valid: false }], ["con permisos recortados", VALID]])(
+    "[NEG] si Nómina cae, una sesión %s no recupera lo que traía el JWT",
+    async (_, answer) => {
+      let down = false;
+      const { deps: d } = deps(() => {
+        if (down) throw new Error("ECONNREFUSED");
+        return json(answer);
+      });
+      const claims = { id: "u1", tenantId: "t1", sv: 2 };
+      await fetchNominaSessionState(claims, d);
+      down = true;
+      for (const wait of [SESSION_CHECK_TTL_MS + 1, 1, RETRY_AFTER_MS]) {
+        clock += wait;
+        await expect(fetchNominaSessionState(claims, d)).resolves.toEqual(answer);
+      }
+    },
+  );
 
   it("[NEG] un Nómina sin el endpoint (redirige a /login) ⇒ null", async () => {
     const { deps: d } = deps(() => new Response(null, { status: 307, headers: { location: "/login" } }));

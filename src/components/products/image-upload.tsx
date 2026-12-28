@@ -30,7 +30,11 @@ export function ImageUpload({ value, onChange }: ImageUploadProps) {
         method: "POST",
         body: file,
       });
-      if (!res.ok) throw new Error("Error al subir imagen");
+      if (!res.ok) {
+        const data = await res.json().catch(() => null) as { error?: string } | null;
+        toast.error(data?.error ?? "Error al subir la imagen");
+        return;
+      }
       const data = await res.json() as { url?: string };
       if (data.url) {
         onChange(data.url);
@@ -76,7 +80,7 @@ export function ImageUpload({ value, onChange }: ImageUploadProps) {
       <input
         ref={inputRef}
         type="file"
-        accept="image/*"
+        accept="image/jpeg,image/png,image/webp,image/gif"
         className="hidden"
         onChange={(e) => {
           const file = e.target.files?.[0];

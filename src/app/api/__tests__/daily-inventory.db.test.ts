@@ -184,6 +184,17 @@ describe("Apertura de jornada", () => {
 });
 
 describe("Cierre de jornada", () => {
+  it("[NEG] decimales: cerrar con lo esperado no pide justificar una entrada de 0.00 ni deja ajustes", async () => {
+    await prisma.product.update({ where: { id: a.id }, data: { currentStock: 0.3 } });
+    const id = await openId(cocina.id, [{ productId: a.id, initialCount: 0.3 }]);
+    await move({ productId: a.id, type: "EXIT", quantity: 0.1 });
+    await move({ productId: a.id, type: "EXIT", quantity: 0.1 });
+    // En coma flotante 0.3 − 0.2 = 0.09999999999999998: el conteo de 0.1 parecía un sobrante.
+    expect((await close(id, [{ productId: a.id, finalCount: 0.1 }])).status).toBe(200);
+    expect(await autoMovements(a.id)).toEqual([]);
+    expect(await stockOf(a.id)).toBe(0.1);
+  });
+
   it("[RN-I01] el stock queda exactamente en el conteo final y el faltante sale como salida no registrada", async () => {
     const id = await openId(cocina.id, [{ productId: a.id, initialCount: 10 }]);
     await move({ productId: a.id, type: "ENTRY", quantity: 3 });
@@ -262,7 +273,7 @@ describe("Cierre de jornada", () => {
       `CREATE TRIGGER falla_b BEFORE UPDATE ON "Product" WHEN OLD.id = '${b.id}' BEGIN SELECT RAISE(ABORT, 'fallo simulado'); END`
     );
     try {
-      await expect(close(id, [{ productId: a.id, finalCount: 6 }, { productId: b.id, finalCount: 1 }])).rejects.toThrow();
+      expect((await close(id, [{ productId: a.id, finalCount: 6 }, { productId: b.id, finalCount: 1 }])).status).toBe(500);
     } finally {
       await prisma.$executeRawUnsafe(`DROP TRIGGER falla_b`);
     }

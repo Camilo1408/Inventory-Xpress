@@ -11,6 +11,11 @@ import {
   can,
   canAccessInventory,
   canAdjustStock,
+  canCloseDailyCategory,
+  canEditDailyCategory,
+  canOpenDailyCategory,
+  canViewDailyCategory,
+  canViewDailyHistory,
   canCreateProducts,
   canDailyCategory,
   canDeleteProducts,
@@ -139,4 +144,29 @@ describe("permisos por categoría del inventario diario", () => {
     expect(canDailyCategory(empleado, "cocina", "history")).toBe(false);
     expect(canDailyCategory(user([INV.VIEW, INV.DAILY_REOPEN]), "cocina", "edit")).toBe(true);
   });
+});
+
+describe("ayudantes por categoría", () => {
+  it.each([
+    ["view", canViewDailyCategory], ["open", canOpenDailyCategory], ["close", canCloseDailyCategory],
+    ["edit", canEditDailyCategory], ["history", canViewDailyHistory],
+  ] as const)("[NEG] la clave :%s concede solo su acción y solo su categoría", (action, helper) => {
+    const others = ACTIONS.filter((a) => a !== action).map((a) => dailyCategoryKey("barra", a));
+    expect(helper(user([dailyCategoryKey("barra", action)]), "barra")).toBe(true);
+    expect(helper(user(others), "barra")).toBe(false);
+    expect(helper(user([dailyCategoryKey("cocina", action)]), "barra")).toBe(false);
+  });
+
+  it.each([
+    [INV.VIEW, ["view"]], [INV.STOCK_COUNT, ["open", "close"]], [INV.DAILY_REOPEN, ["edit"]], [INV.REPORTS_VIEW, []],
+  ] as const)("[NEG] standalone: la clave global %s concede exactamente %j", (key, allowed) => {
+    cfg.authMode = "standalone";
+    expect(ACTIONS.filter((a) => canDailyCategory(user([key]), "barra", a))).toEqual(allowed);
+  });
+});
+
+it("[NEG] un usuario sin la lista de permisos no rompe la verificación ni entra", () => {
+  const bare = { role: "ADMIN", inventoryAccess: false } as Parameters<typeof can>[0] & object;
+  expect(canAccessInventory(bare)).toBe(false);
+  expect(can(bare, INV.VIEW)).toBe(false);
 });

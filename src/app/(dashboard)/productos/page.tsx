@@ -1,6 +1,5 @@
-import { auth } from "@/lib/auth";
+import { requirePageSession } from "@/lib/page-guard";
 import { prisma } from "@/lib/db";
-import { redirect } from "next/navigation";
 import Link from "next/link";
 import { Plus } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -8,13 +7,15 @@ import { ProductTable } from "@/components/products/product-table";
 import { canCreateProducts, canEditProducts, canDeleteProducts, canHardDeleteProducts } from "@/lib/permissions";
 
 export default async function ProductosPage() {
-  const session = await auth();
-  if (!session) redirect("/login");
+  const session = await requirePageSession();
 
   const [products, rootCategories] = await Promise.all([
     prisma.product.findMany({
-      include: {
-        category: { select: { id: true, name: true, slug: true, parentId: true, sortOrder: true } },
+      // Solo lo que usa la tabla: todo esto viaja al navegador.
+      select: {
+        id: true, name: true, unit: true, currentStock: true, minStock: true, imageUrl: true, active: true,
+        bottleLevel: true, reserveBottles: true, alertBottleLevel: true,
+        category: { select: { id: true, name: true, slug: true, parentId: true } },
       },
       // Orden: por (sub)categoría según el inventario físico, luego nombre.
       orderBy: [{ active: "desc" }, { category: { sortOrder: "asc" } }, { name: "asc" }],

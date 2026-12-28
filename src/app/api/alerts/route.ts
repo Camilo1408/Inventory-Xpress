@@ -1,9 +1,11 @@
 import { NextResponse } from "next/server";
 import { auth } from "@/lib/auth";
+import { roundQty } from "@/lib/quantity";
 import { prisma } from "@/lib/db";
 import { canAccessInventory } from "@/lib/permissions";
+import { apiRoute } from "@/lib/route-errors";
 
-export async function GET(req: Request) {
+async function handleGet(req: Request) {
   const session = await auth();
   if (!session) return NextResponse.json({ error: "No autorizado" }, { status: 401 });
   if (!canAccessInventory(session.user)) {
@@ -16,21 +18,21 @@ export async function GET(req: Request) {
   const products = await prisma.product.findMany({
     where: {
       active: true,
-      minStock: { gt: 0 },
+      minStock: { gt: 0 }, currentStock: { lte: prisma.product.fields.minStock },
       ...(categoryId && { categoryId }),
     },
     include: { category: { select: { name: true } } },
   });
 
-  const alerts = products
-    .filter((p) => p.currentStock <= p.minStock)
-    .map((p) => ({
+  const alerts = products.map((p) => ({
       product: { id: p.id, name: p.name, unit: p.unit },
       currentStock: p.currentStock,
       minStock: p.minStock,
-      deficit: p.minStock - p.currentStock,
+      deficit: roundQty(p.minStock - p.currentStock),
       category: p.category,
     }));
 
   return NextResponse.json({ alerts, total: alerts.length });
 }
+
+export const GET = apiRoute(handleGet);

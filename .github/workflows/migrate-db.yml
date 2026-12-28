@@ -1,0 +1,107 @@
+name: Migrar base de un cliente
+
+# Corre UN script de prisma/turso-migrate-*.mjs en la base de UN cliente, con respaldo previo y
+# aprobación manual. Pasos y requisitos: docs/runbooks/releases-y-multicliente.md → Migraciones.
+
+on:
+  workflow_dispatch:
+    inputs:
+      cliente:
+        description: "Slug de clients/registry.json"
+        required: true
+        type: choice
+        options: [demo, cucina-dei-fiori]
+      migracion:
+        description: "prisma/turso-migrate-<nombre>.mjs"
+        required: true
+        type: choice
+        options: [login-throttle, indices]
+      accion:
+        description: "Aplicar o revertir"
+        required: true
+        type: choice
+        default: aplicar
+        options: [aplicar, revertir]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: migracion-${{ inputs.cliente }}
+
+jobs:
+  comprobar:
+    name: Comprobar lo pedido
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read # leer si el environment exige aprobación
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - run: node scripts/check-migration-request.mjs
+        env:
+          CLIENT: ${{ inputs.cliente }}
+          MIGRATION: ${{ inputs.migracion }}
+          ACTION: ${{ inputs.accion }}
+          REF: ${{ github.ref }}
+          REPO: ${{ github.repository }}
+          GITHUB_TOKEN: ${{ github.token }}
+
+  migrar:
+    name: ${{ inputs.accion }} ${{ inputs.migracion }} en ${{ inputs.cliente }}
+    needs: comprobar
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    # Aquí se detiene hasta que alguien apruebe.
+    environment: migracion-${{ inputs.cliente }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile --ignore-scripts
+
+      - name: Respaldar, migrar y comprobar
+        env:
+          DB_TARGETS: ${{ secrets.DB_TARGETS }}
+          PASSPHRASE: ${{ secrets.BACKUP_GPG_PASSPHRASE }}
+          CLIENT: ${{ inputs.cliente }}
+          MIGRATION: ${{ inputs.migracion }}
+          ACTION: ${{ inputs.accion }}
+        run: |
+          set -euo pipefail
+          : "${DB_TARGETS:?Falta el secret DB_TARGETS}" "${PASSPHRASE:?Falta el secret BACKUP_GPG_PASSPHRASE}"
+          URL=$(jq -r --arg n "$CLIENT" '.[] | select(.name == $n) | .url' <<< "$DB_TARGETS")
+          TOKEN=$(jq -r --arg n "$CLIENT" '.[] | select(.name == $n) | .token' <<< "$DB_TARGETS")
+          if [ -z "$URL" ] || [ -z "$TOKEN" ]; then echo "::error::$CLIENT no está en DB_TARGETS"; exit 1; fi
+          echo "::add-mask::$TOKEN"
+          echo "::add-mask::$URL"
+
+          # Sin respaldo comprobado no se migra.
+          mkdir -p backups
+          SQL="backups/antes-de-${MIGRATION}-${CLIENT}.sql"
+          DUMP_URL="$URL" DUMP_TOKEN="$TOKEN" node scripts/db-dump.mjs "$SQL"
+          node scripts/db-verify.mjs "$SQL"
+          gpg --batch --yes --passphrase "$PASSPHRASE" --symmetric --cipher-algo AES256 --output "$SQL.gpg" "$SQL"
+          rm "$SQL"
+
+          ARGS=()
+          if [ "$ACTION" = "revertir" ]; then ARGS=(--revertir); fi
+          TURSO_DATABASE_URL="$URL" TURSO_AUTH_TOKEN="$TOKEN" node "prisma/turso-migrate-${MIGRATION}.mjs" "${ARGS[@]}"
+
+      - name: Guardar el respaldo cifrado
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: antes-de-migrar-${{ inputs.cliente }}-${{ github.run_id }}
+          path: backups/*.gpg
+          retention-days: 30
+          if-no-files-found: ignore

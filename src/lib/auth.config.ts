@@ -52,6 +52,8 @@ export const authConfig: NextAuthConfig = {
         token.inventoryAccess = (user as { inventoryAccess: boolean }).inventoryAccess;
         token.tenantId = (user as { tenantId: string }).tenantId;
         token.inventoryPermissions = (user as { inventoryPermissions?: string[] }).inventoryPermissions ?? [];
+        // Solo standalone: ata la sesión a la clave vigente (ver standalone-session.ts).
+        token.passwordFingerprint = (user as { passwordFingerprint?: string }).passwordFingerprint;
       }
       // Integrated: la sesión la emite Nómina. Le preguntamos si sigue vigente y por
       // los permisos actuales (I-H1b); null cierra la sesión. Ver session-check.ts.

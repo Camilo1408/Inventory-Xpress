@@ -193,6 +193,7 @@ En Next.js 16 el middleware se llama `proxy.ts` (no `middleware.ts` en la raíz)
 - Sin sesión → redirige a `/login` (standalone) o a `NOMINA_APP_URL/login` (integrated).
 - Con sesión pero sin acceso efectivo (`canAccessInventory`) → redirige a `/unauthorized`.
 - El control fino se resuelve en cada Server Component / API route contra la BD.
+- A cada página le genera un **nonce** y su Content-Security-Policy (ver §20).
 
 ### 5.5 Flujo de datos (invariante clave)
 
@@ -214,6 +215,7 @@ inventario-restaurante/
 ├── scripts/
 │   ├── provision-client.mjs   # Alta de cliente (crea BD Turso, schema, seed)
 │   ├── db-dump.mjs / db-restore.mjs / db-verify.mjs   # Backups y restauración
+│   ├── reconcile-stock.mjs    # Conciliación de stock (solo lectura)
 │   ├── backup-preflight.mjs   # Chequeo registry ↔ DB_TARGETS
 │   └── apply-turso-sql.mjs    # Aplica un .sql a una BD Turso
 ├── .github/workflows/backup-db.yml   # Backup semanal per-cliente
@@ -283,6 +285,7 @@ Plantilla en `.env.example`. Copiar a `.env` (o `.env.local`) y completar:
 | `NOMINA_APP_URL` | integrated | URL de Nómina Xpress (server-side, redirects de login/logout). |
 | `NEXT_PUBLIC_NOMINA_APP_URL` | integrated | URL de Nómina Xpress (client-side, enlaces). |
 | `BLOB_READ_WRITE_TOKEN` | opcional | Token de Vercel Blob (subida de imágenes). |
+| `CRON_SECRET` | producción | Protege la purga mensual de la auditoría. |
 | `AUTH_COOKIE_DOMAIN` | integrated/prod | Dominio de la cookie de sesión compartida con Nómina (ej. `.cucinadeifiori.com`). Lo lee `src/lib/auth.config.ts`. |
 | `APP_TIMEZONE` | opcional | Zona horaria IANA del negocio para el cálculo de la jornada (def. `America/Bogota`). |
 | `APP_DAY_START_HOUR` | opcional | Hora (0–12) a la que empieza la jornada operativa (def. `6`). Lo registrado antes de esa hora cuenta en la jornada de la noche anterior. |
@@ -291,6 +294,10 @@ Plantilla en `.env.example`. Copiar a `.env` (o `.env.local`) y completar:
 | `NEXT_PUBLIC_FEATURE_COCKTAILS` | opcional | `true` activa el control por nivel de botella (**OFF** por defecto). |
 | `NEXT_PUBLIC_FEATURE_DAILY_INV` | opcional | `true` activa el inventario diario (**OFF** por defecto). |
 | `NOMINA_PERMISSION_SYNC_URL` / `NOMINA_SYNC_SECRET` | opcional | Webhook a Nómina al crear categoría raíz (sync de permisos). |
+
+> El servidor las valida al arrancar (`src/lib/env.ts`, desde `src/instrumentation.ts`): se niega
+> a arrancar si falta algo imprescindible (base, secreto, `NOMINA_APP_URL` en integrated) y deja
+> un `[env] aviso` en el log por lo opcional. Nunca muestra los valores.
 
 > Las variables con prefijo `NEXT_PUBLIC_` se incrustan en el bundle del cliente;
 > cambiarlas requiere **rebuild** del proyecto.
@@ -343,6 +350,23 @@ Las de integración cubren las reglas de negocio del Plan de Calidad:
 Toda prueba de integración termina con `expectLedger`: el stock actual debe ser igual al
 stock de partida más la suma de sus movimientos.
 
+### 11.1.b Pruebas de propiedades y de mutación
+
+- **Propiedades** (`fast-check`, corren con `pnpm test`): secuencias al azar de movimientos,
+  correcciones y acciones de jornada. Para cualquiera de ellas, stock = inicial + suma de
+  movimientos y ningún movimiento lo deja negativo. Para buscar más casos:
+  `FC_SEED=123 FC_RUNS=500 pnpm vitest run stock.property`. `fc.assert` siempre lleva `await`.
+- **Mutación** (`pnpm test:mutation`, unos 2 minutos, fuera del CI): Stryker cambia el código a
+  propósito y comprueba que alguna prueba falle. Falla por debajo del 80 %. Correrla al tocar
+  stock, jornada, botellas, fechas o permisos.
+
+### 11.1.c Pruebas de navegador (Playwright)
+
+`pnpm build` y luego `pnpm test:e2e` corren `e2e/` contra el build de producción en modo
+standalone, con una SQLite efímera (`e2e.db`) y los usuarios demo. Comprueban que un script
+inyectado no se ejecuta y que todas las pantallas cargan sin errores de consola ni respuestas
+5xx. El CI las corre en cada PR. `E2E_CHANNEL=chrome` usa el Chrome instalado.
+
 ### 11.2 Baterías E2E manuales (`prisma/*.ts`)
 
 Además de Vitest hay **scripts E2E propios**, fuera del CI, que se ejecutan con `tsx` contra el **servidor de desarrollo en standalone**
@@ -383,6 +407,7 @@ Motor: **SQLite** en local, **Turso (libSQL)** en producción, vía el adapter
 | **DailyInventoryItem** | Ítem de una jornada: `initialCount`, `finalCount` (Float, admiten fracciones), `unregisteredEntry`/`unregisteredExit` (+ motivo/hora), snapshot de botella y `shotsCopeo`. Único por `(dailyInventoryId, productId)`. |
 | **AuditLog** | Bitácora liviana: `action`, `entityType`, `entityId`, `categoryId`/`categoryName`, `userId`/`userName`, `summary`, `result` (`success`/`denied`). Retención 6 meses. |
 | **User** *(solo standalone)* | Cuenta de acceso: `username` único, `passwordHash`, `role`, `customRoleId`, overrides `permsGrant`/`permsRevoke`, `active`. |
+| **LoginThrottle** *(solo standalone)* | Intentos fallidos de inicio de sesión por usuario e IP: contador y bloqueo vigente. Sin la tabla, el login funciona sin límite y deja un error en el log. |
 | **Role** *(solo standalone)* | Rol personalizado: `name`, `slug` único, `permissions` (JSON `string[]`), `active`. |
 
 ### 12.2 Relaciones clave
@@ -399,6 +424,21 @@ Role     1─N User              (customRole; solo standalone)
 
 1. **`currentStock` solo cambia dentro de una transacción** que también crea el
    `StockMovement`. Nunca se toca el stock sin registro del movimiento.
+   Leer, validar y escribir ocurre en la misma transacción, que empieza tomando el turno de
+   escritura (`src/lib/write-tx.ts`): dos salidas simultáneas no dejan el stock en negativo y
+   una jornada no se cierra, reabre o descarta dos veces. La auditoría de estas operaciones va
+   en la misma transacción. Si la base está ocupada se reintenta hasta 4 veces.
+   Las cantidades tienen **precisión única de 3 decimales** (`src/lib/quantity.ts`): 1 gramo en
+   kilos o 1 mililitro en litros. Se redondean al entrar, al sumar y al guardar. Un tercio se
+   guarda como 0.333: tres salidas de 1/3 dejan 0.001, que el siguiente conteo corrige.
+   Un doble toque o un reintento de red no registra dos veces un movimiento: el formulario envía
+   una clave por envío (`idempotencyKey`) y el id del movimiento se deriva de ella
+   (`src/lib/idempotency.ts`). La respuesta repetida es 200 en vez de 201.
+   Los filtros por fecha (movimientos, auditoría, reportes) usan jornadas de 6:00 a 5:59 con
+   `businessRangeFilter` de `src/lib/dates.ts`; nunca `T23:59:59`.
+   `node scripts/reconcile-stock.mjs` compara el stock con la suma de movimientos y lista
+   descuadrados y negativos. Es de solo lectura: corregir es decisión de una persona, con un
+   ajuste desde la aplicación.
 2. En **modo integrated** no hay tabla de usuarios: `userId`/`userName` en los movimientos
    son *strings* copiados del JWT (no claves foráneas).
 3. El `slug` de una categoría es **estable**: se genera una vez al crear y no cambia aunque
@@ -412,13 +452,52 @@ Role     1─N User              (customRole; solo standalone)
 - **Producción / alta de cliente:** `scripts/provision-client.mjs` genera el SQL con
   `prisma migrate diff --from-empty` y lo aplica con `scripts/apply-turso-sql.mjs`, luego
   corre el seed inicial.
+- **Clientes ya en marcha:** scripts idempotentes `prisma/turso-migrate-*.mjs`, siempre **antes**
+  de desplegar el código que los necesita. Cada uno documenta su reversa en la cabecera.
+  `turso-migrate-login-throttle.mjs` crea `LoginThrottle` (solo hace falta en standalone).
+  `turso-migrate-indices.mjs` cambia los índices de movimientos y jornadas (`--revertir` los deja
+  como estaban); el código funciona sin ella, solo más lento.
+
+### 12.5 Rendimiento e índices
+
+Medido en local con 2 000 productos y 500 000 movimientos (`scripts/perf/`), build de producción.
+Milisegundos en la mediana. No incluye el viaje de red a Turso.
+
+| Pantalla | Antes | Después |
+|---|---|---|
+| Inventario diario | 918 | 84 |
+| Reporte completo (API) | 3 430 | 309 |
+| Reporte del mes (API) | 299 | 177 |
+| Auditoría | 251 | 80 |
+| Productos | 146 | 99 |
+| Movimientos | 132 | 72 |
+| Alertas | 112 | 51 |
+| Panel | 58 | 37 |
+
+| Índice | Consulta que lo justifica | Antes | Después |
+|---|---|---|---|
+| `StockMovement(productId, createdAt, source, type, quantity)` | stock de apertura de una jornada | 1 246 ms | 10 ms |
+| (el mismo) | movimientos del día de una jornada | 1 193 ms | 12 ms |
+| (el mismo) | sumas del reporte completo | 5 634 ms | 509 ms |
+| `DailyInventoryItem(productId)` | jornadas de un producto | 78,7 ms | 0,1 ms |
+
+Se retiran `StockMovement(productId)` y `DailyInventoryItem(dailyInventoryId)`: otro índice empieza
+por la misma columna.
+
+Reglas para no perderlo: las sumas y los filtros van en SQL; una pantalla pide con `select` solo lo
+que usa, porque todo viaja al navegador; y en una transacción se escribe en bloque (`createMany`,
+`bulkUpdate` de `src/lib/bulk-update.ts`), nunca una consulta por producto. Cerrar 89 productos
+pasó de 279 consultas a 15 y abrirlos de 101 a 13; lo vigila `daily-bulk.db.test.ts`.
+
+Productos, Movimientos e Inventario diario siguen enviando el catálogo completo: con 2 000
+productos responden en menos de 100 ms, así que paginarlos no se justifica todavía.
 
 ## 13. Módulos principales
 
 ### 13.1 Autenticación (`src/lib/auth.ts`, `auth.config.ts`, `proxy.ts`)
 
 `auth.config.ts` es la configuración *edge-safe* (solo callbacks JWT). `auth.ts` añade en
-standalone el provider `Credentials` (bcrypt) y **re-resuelve los permisos desde la BD en
+standalone el provider `Credentials` (`login.ts`: límite de intentos y bcrypt) y **re-resuelve los permisos desde la BD en
 cada request**, de modo que un cambio de rol/overrides aplica **sin re-login**. En
 integrated, los permisos llegan firmados en el JWT de Nómina.
 
@@ -439,6 +518,8 @@ Objeto `config` con `authMode`, `brand.{name, logoUrl}` y
 | `/api/daily-inventory` + `/[id]` | GET, POST, PATCH, DELETE | `canDoStockCount` / `canReopenDailyInventory` + flag `dailyInventory` |
 | `/api/alerts` + `/shopping-list` | GET | acceso |
 | `/api/reports` | GET | `canViewReports` |
+| `/api/health` | GET | pública (solo dice si la base responde) |
+| `/api/cron/audit-purge` | GET | secreto `CRON_SECRET` (Vercel Cron) |
 | `/api/inventory-permissions` | GET | rol administrativo (sync con Nómina) |
 | `/api/upload` | POST | subida de imagen (Vercel Blob) |
 | `/api/profile` | GET, PUT | solo standalone |
@@ -627,6 +708,8 @@ permisos; además tiene *fallback* por rol en las categorías del inventario dia
 
 ### 16.1 Inicio de sesión
 - **Standalone:** `/login` → provider `Credentials` (bcrypt) → JWT con permisos resueltos.
+  Tras 5 fallos seguidos con el mismo usuario e IP (20 por usuario desde cualquier IP) el acceso
+  se bloquea 15, 30 y luego 60 minutos. Un administrador lo libera en **Usuarios → Desbloquear**.
 - **Integrated:** sin login propio; el middleware valida el JWT de Nómina. Sin sesión →
   redirige a `NOMINA_APP_URL/login`. Los cambios de permisos requieren **re-login**.
 
@@ -758,7 +841,9 @@ Retención de **180 días** (6 meses); ver §21.
   sesión), `403` (sin permiso o feature desactivada), `404` (no encontrado), `409`
   (conflicto de estado — p. ej. corregir un movimiento con la jornada cerrada), `201` (creado).
 - El cliente muestra los errores con *toasts* (`sonner`), leyendo el campo `error`.
-- **La auditoría nunca rompe la operación:** si falla el registro, hace `console.error` y la
+- **La auditoría nunca rompe la operación** (salvo en productos, categorías, perfil,
+  usuarios, roles, jornadas y corrección de movimientos, que la escriben en la misma transacción con `auditInTx`: sin rastro
+  no hay cambio): si falla el registro, hace `console.error` y la
   operación principal continúa (`audit.ts`).
 - El **webhook de sincronización con Nómina** es *best-effort*: si Nómina no responde, no
   falla la creación de la categoría.
@@ -768,46 +853,102 @@ Retención de **180 días** (6 meses); ver §21.
 
 1. **`NEXTAUTH_SECRET`** idéntico al de Nómina Xpress en modo integrated, y único por cliente
    en standalone (reutilizarlo rompería el aislamiento de sesiones).
-2. **Contraseñas** hasheadas con bcrypt (coste 12) en standalone.
+2. **Contraseñas** (standalone) hasheadas con bcrypt (coste 12) y de 10 caracteres como mínimo
+   (`password.ts`); las anteriores más cortas siguen entrando hasta que se cambien. El login
+   compara con bcrypt aunque el usuario no exista, para no revelarlo por el tiempo de respuesta,
+   y el intento se cuenta **antes** de comparar, para que una ráfaga no evada el límite
+   (`login-throttle.ts`). Cambiar la contraseña cierra las sesiones abiertas de ese usuario.
 3. **Verificación de permisos en cada API route** (el middleware no cubre `/api`).
 4. **Aislamiento por cliente:** base de datos, proyecto y secretos independientes; no hay
    datos compartidos entre clientes.
 5. **Secretos fuera del código:** tokens de Turso y passphrase de backups en secrets
-   (GitHub/Vercel), nunca en el repositorio. `clients/registry.json` no contiene secretos.
+   (GitHub/Vercel), nunca en el repositorio, que es público: gitleaks lo revisa en cada PR
+   (`docs/SECRETOS.md`). `clients/registry.json` no contiene secretos.
 6. **Feature flags apagados cierran también la API** (no solo la UI): con `dailyInventory`
    OFF, `/api/daily-inventory*` responde 403.
 7. Los cambios de permisos en integrated requieren **re-login** (el JWT se firma al iniciar
    sesión); en standalone aplican sin re-login.
+8. **Content-Security-Policy con nonce** (`src/lib/csp.ts`): cada página recibe del proxy un
+   nonce nuevo y solo corren los scripts que lo llevan. Sin `unsafe-inline` ni `unsafe-eval`
+   en scripts. La API y los archivos reciben la política base desde `next.config.ts`; ninguna
+   respuesta lleva dos políticas. Los estilos en línea siguen permitidos (Radix y sonner).
+
+9. **Techo de delegación** (standalone, `src/lib/delegation.ts`): nadie otorga permisos ni roles
+   que no tiene, nadie gestiona (editar, restablecer la clave, desactivar, desbloquear) a quien
+   tiene más que él, y nadie se cambia a sí mismo el rol, el estado o los permisos. Siempre
+   queda un SUPERADMIN activo, aunque dos se degraden a la vez.
+
+10. **Subida de imágenes** (`src/lib/image-upload.ts`): el tipo sale de los primeros bytes del
+    archivo (JPEG, PNG, WebP o GIF; SVG no), nunca del `Content-Type` declarado, y la lectura se
+    corta al pasar de 5 MB.
+
+11. **Matriz ruta × rol** (`src/test/route-matrix.ts`): cada método de cada ruta declara qué roles
+    admite y la prueba lo comprueba en los dos modos, con un usuario sin sesión y uno desactivado.
+    Una ruta sin declarar hace fallar el CI. Las páginas usan `requirePageSession()`.
+
+### 20.1 Si Nómina no responde (modo integrated)
+
+El inventario sigue abierto: el restaurante no debe parar porque Nómina se caiga. Cada consulta
+espera como mucho 3 s y, tras un fallo, no se repite en 15 s. Vale lo último que Nómina respondió
+sobre esa sesión y, si esa instancia no sabe nada de ella, lo que traía su JWT.
+
+**Riesgo aceptado:** durante la caída puede seguir entrando alguien a quien se desactivó o se le
+quitó un permiso, si la instancia que lo atiende no alcanzó a saberlo. Hoy no hay un tope: la
+sesión dura 12 h, pero se renueva con el uso.
+
+**Límite propuesto, sin implementar:** guardar en la sesión la hora de la última verificación y
+pedir entrar de nuevo si pasan 4 h sin lograr una. Cubre una caída corriente sin parar un turno;
+con una más larga, el inventario también se detendría.
 
 ## 21. Auditabilidad y trazabilidad
 
 - Módulo `src/lib/audit.ts` + tabla `AuditLog` + panel `/auditoria`.
 - Acciones registradas: `daily.open`, `daily.close`, `daily.reopen`, `daily.edit`,
-  `movement.edit`, `movement.delete`, `category.create`,
+  `movement.edit`, `movement.delete`, `category.create`, `user.create`, `user.edit`, `role.create`,
+  `role.edit`, `role.delete`, `auth.login_failed`, `auth.unlock`,
   `category.permissions.autocreate`, `access.denied`.
 - Cada registro guarda acción, tipo/ID de entidad, categoría, usuario, resumen legible y
   resultado (`success`/`denied`).
-- **Retención 6 meses (180 días)**, con purga probabilística (~5% de las escrituras) y purga
-  determinística al abrir el panel de auditoría.
+- **Retención 6 meses (180 días)**: la tarea `/api/cron/audit-purge` (`vercel.json`) borra lo
+  vencido el día 1 de cada mes y deja un registro `audit.purge`. Exige `CRON_SECRET` y no acepta
+  parámetros. Sin esa variable no se borra nada: la tabla crece y el arranque lo avisa.
 - **Trazabilidad de stock:** cada `StockMovement` guarda `userId`/`userName` y, si proviene
   del inventario diario, `dailyInventoryItemId` + `source`.
 
+### 21.0 Salud y monitor externo
+
+`GET /api/health` responde `{"status":"ok"}` (200) si la base contesta en 5 s, o
+`{"status":"error"}` (503) si no. Es pública y no dice nada más. No comprueba Nómina: si solo cae
+Nómina, el inventario sigue funcionando para quien ya entró.
+
+El monitor se configura una vez por cliente, en un servicio externo (UptimeRobot o Better Stack,
+los dos con plan gratuito): tipo HTTP(s), dirección `https://<dominio>/api/health`, cada 5 minutos,
+alerta si el estado no es 200, con aviso al correo o al teléfono de quien responde. Si el servicio
+permite buscar una palabra, exigir `"ok"`.
+
+### 21.1 Errores con código
+
+Un error inesperado muestra a la persona un código. En la API lo genera `apiRoute` (8 caracteres,
+en `error` y `errorId` de la respuesta 500); en las pantallas es el `digest` de Next. Para
+investigarlo, buscar ese código en Vercel → proyecto → Logs: la línea trae la ruta, el tipo de
+error y dónde ocurrió. De los errores de la base no se guarda el mensaje, porque incluye los datos
+enviados; en los demás se ocultan credenciales, correos y textos entre comillas.
+En las pantallas Next escribe además su propia línea con el error original; Prisma usa
+`errorFormat: "minimal"` para que esa línea no incluya los valores de la consulta.
+
 ## 22. Despliegue y producción
 
-Ver `docs/runbooks/releases-y-multicliente.md` (fuente de verdad, incluye el estado al día
-de hoy). Resumen del **modelo destino**:
+Ver `docs/runbooks/releases-y-multicliente.md` (fuente de verdad). Resumen:
 
-- **Un solo código base (`main`) y una rama puntero por cliente.** `main` despliega
-  automáticamente **solo** al demo (`inventory-xpress-demo`). Cada cliente tendrá una rama
-  `client/<slug>` sin código propio, que solo avanza por fast-forward desde `main`
-  (`node scripts/promote-client.mjs <slug> --si`); su proyecto Vercel tendrá esa rama como
-  Production Branch. Regla de oro: ningún cambio debe llegar a un cliente sin pasar antes por
-  demo y sin una promoción explícita. `scripts/check-client-branches.mjs` verifica en CI que
-  ninguna rama de cliente haya divergido. **Este modelo todavía no está en vigor para
-  Cucina dei Fiori**: falta ejecutar el cutover manual (crear `client/cucina-dei-fiori` y
-  repuntar la Production Branch de `inventory-xpress-fiori`), así que hoy cada merge a
-  `main` sigue desplegando directo a su producción. Antes de asumir aislamiento entre
-  clientes, confirma el estado real en el runbook.
+- **Un solo código base (`main`) y una rama puntero por cliente.** `main` despliega solo al demo
+  (`inventory-xpress-demo`). Cada cliente despliega desde su rama `client/<slug>`, sin código
+  propio, que solo avanza por fast-forward desde `main`
+  (`node scripts/promote-client.mjs <slug> --si`). Ningún cambio llega a un cliente sin pasar por
+  demo y sin una promoción explícita. `scripts/check-client-branches.mjs` comprueba en el CI que
+  ninguna rama de cliente haya divergido.
+- **Migraciones:** workflow manual `migrate-db.yml`, un cliente a la vez, con respaldo previo y
+  aprobación. Va antes que el código. Pasos en el runbook.
+- **Incidentes:** `docs/INCIDENTES.md`.
 - **Feature flags por cliente:** `NEXT_PUBLIC_FEATURE_COCKTAILS` y
   `NEXT_PUBLIC_FEATURE_DAILY_INV` OFF por defecto; cada proyecto Vercel los enciende si
   aplica. Cambiarlos requiere rebuild.
@@ -815,7 +956,7 @@ de hoy). Resumen del **modelo destino**:
   vars, CNAME/DNS, `clients/registry.json`, secret `TURSO_TOKEN_<SLUG>`).
 - **Backups** (ver `docs/BACKUP.md`): workflow `backup-db.yml` semanal (domingo 03:00 UTC),
   dump SQL cifrado con GPG/AES-256 por cliente, prueba de integridad automática, retención
-  180 días, alerta por issue de GitHub ante cualquier fallo. Secrets: `DB_TARGETS` y
+  de 90 días (el máximo de GitHub en un repositorio público), alerta por issue de GitHub ante cualquier fallo. Secrets: `DB_TARGETS` y
   `BACKUP_GPG_PASSPHRASE`.
 
 ## 23. Mantenimiento
@@ -826,8 +967,8 @@ de hoy). Resumen del **modelo destino**:
   registrarlas/asignarlas en Nómina (ver `docs/NOMINA-SYNC-PERMISOS-CATEGORIAS.md`) y los
   usuarios deben re-loguear.
 - La **passphrase de backups** es irrecuperable si se pierde: guárdela en un gestor de
-  contraseñas. La retención real depende del ajuste del repositorio (Settings → Actions →
-  Artifact and log retention ≥ 180 días).
+  contraseñas. Dos veces al año, y antes de un cambio grande, haga el
+  simulacro de restauración (`docs/BACKUP.md`).
 - **Lint/tipos:** `pnpm lint` y `pnpm build` (que corre `scripts/verify-client-flags.mjs` +
   `prisma generate` + `next build`; el primer paso falla el build si es una rama de cliente
   y sus feature flags no coinciden con `clients/registry.json`).
@@ -855,9 +996,8 @@ de hoy). Resumen del **modelo destino**:
 
 ## 25. Limitaciones actuales
 
-- **Sin pruebas E2E de navegador en el CI:** Vitest cubre la lógica y las rutas contra una
-  base real (§11.1), pero las baterías E2E de `prisma/` (§11.2) siguen ejecutándose a mano y
-  exigen dev server en standalone y BD local sembrada.
+- **Baterías de `prisma/` (§11.2) manuales:** exigen dev server en standalone y BD local
+  sembrada. El CI corre Vitest (§11.1) y las pruebas de navegador (§11.1.b).
 - **Los cambios de permisos en integrado exigen re-login:** la clave
   `inventory:movements:edit` ya la emite Nómina Xpress (desde el 2026-07-26), pero un `ADMIN`
   que no haya vuelto a iniciar sesión seguirá sin ver "Corregir movimientos" hasta que su JWT
@@ -870,12 +1010,14 @@ de hoy). Resumen del **modelo destino**:
 - El backup **no** respalda imágenes de producto (Vercel Blob), solo bases de datos.
 - El sync de permisos por categoría con Nómina está **pendiente del lado de Nómina** (el
   inventario ya expone el endpoint y el webhook).
+- El stock de un producto numérico puede quedar **negativo al abrir una jornada, corregir su
+  conteo inicial o descartarla**, si ese conteo contradice los movimientos ya registrados del
+  día. Es visible en la pantalla y el cierre lo corrige. Ningún movimiento lo deja negativo.
 - Cambiar feature flags requiere **rebuild** (no es runtime puro).
 - El almacenamiento de backups es GitHub Actions Artifacts (aún **no** Cloudflare R2).
 
 ## 26. Posibles mejoras futuras
 
-- Suite de tests automatizados y CI de calidad más estricto.
 - Hacer configurable por cliente el conjunto de subcategorías con control por botella
   (hoy fijo en `cocteles`).
 - Migrar el almacenamiento de backups a Cloudflare R2 al crecer el número de clientes e

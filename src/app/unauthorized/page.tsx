@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { ShieldOff } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { config } from "@/lib/config";
 
 export default function UnauthorizedPage() {
   const nominaUrl = process.env.NEXT_PUBLIC_NOMINA_APP_URL;
@@ -20,6 +21,11 @@ export default function UnauthorizedPage() {
         {nominaUrl && (
           <Button asChild variant="outline">
             <Link href={nominaUrl}>← Volver a Nómina</Link>
+          </Button>
+        )}
+        {config.authMode === "standalone" && (
+          <Button asChild variant="outline">
+            <Link href="/login">Iniciar sesión con otra cuenta</Link>
           </Button>
         )}
       </div>

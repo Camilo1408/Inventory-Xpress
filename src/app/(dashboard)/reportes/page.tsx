@@ -1,12 +1,11 @@
-import { auth } from "@/lib/auth";
+import { requirePageSession } from "@/lib/page-guard";
 import { prisma } from "@/lib/db";
 import { redirect } from "next/navigation";
 import { canViewReports } from "@/lib/permissions";
 import { ReportesClient } from "./reportes-client";
 
 export default async function ReportesPage() {
-  const session = await auth();
-  if (!session) redirect("/login");
+  const session = await requirePageSession();
   if (!canViewReports(session.user)) redirect("/");
 
   // Solo categorías raíz (sin padre) para el filtro de categoría

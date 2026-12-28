@@ -33,7 +33,11 @@ export default function LoginPage() {
     setLoading(false);
 
     if (result?.error) {
-      setError("Usuario o contraseña incorrectos");
+      setError(
+        result.code === "locked"
+          ? "Demasiados intentos fallidos. Espera unos minutos e inténtalo de nuevo."
+          : "Usuario o contraseña incorrectos"
+      );
     } else {
       router.push("/");
       router.refresh();

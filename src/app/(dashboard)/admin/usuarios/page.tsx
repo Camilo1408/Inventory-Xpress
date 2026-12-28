@@ -1,8 +1,9 @@
-import { auth } from "@/lib/auth";
+import { requirePageSession } from "@/lib/page-guard";
 import { prisma } from "@/lib/db";
 import { redirect } from "next/navigation";
 import { canManageUsers } from "@/lib/permissions";
 import { config } from "@/lib/config";
+import { isUsernameLocked, lockedUsernames } from "@/lib/login-throttle";
 import {
   PERMISSION_CATALOG,
   BASE_ROLES,
@@ -13,13 +14,12 @@ import {
 import { UsuariosClient } from "./usuarios-client";
 
 export default async function UsuariosPage() {
-  const session = await auth();
-  if (!session) redirect("/login");
+  const session = await requirePageSession();
 
   if (!config.features.userManagement) redirect("/");
   if (!canManageUsers(session.user)) redirect("/");
 
-  const [users, roles] = await Promise.all([
+  const [users, roles, locked] = await Promise.all([
     prisma.user.findMany({
       orderBy: { createdAt: "asc" },
       select: {
@@ -33,6 +33,7 @@ export default async function UsuariosPage() {
       orderBy: { name: "asc" },
       select: { id: true, name: true, permissions: true },
     }),
+    lockedUsernames(),
   ]);
 
   const usersData = users.map((u) => ({
@@ -41,6 +42,7 @@ export default async function UsuariosPage() {
     name: u.name,
     role: u.role,
     active: u.active,
+    locked: isUsernameLocked(locked, u.username),
     customRoleId: u.customRoleId,
     customRoleName: u.customRole?.name ?? null,
     permsGrant: parsePermissionsJson(u.permsGrant),
@@ -66,6 +68,7 @@ export default async function UsuariosPage() {
         <p className="text-slate-500 text-sm mt-1">Crea usuarios y asigna roles y permisos individuales.</p>
       </div>
       <UsuariosClient
+        currentUserId={session.user.id}
         users={usersData}
         roles={rolesData}
         baseRoles={baseRoles}
