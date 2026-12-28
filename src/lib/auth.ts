@@ -3,6 +3,7 @@ import Credentials from "next-auth/providers/credentials";
 import { authConfig } from "./auth.config";
 import { config } from "./config";
 import { authorizeCredentials } from "./login";
+import { sessionAccess } from "./session-check";
 import { refreshStandaloneSession } from "./standalone-session";
 
 const isStandalone = config.authMode === "standalone";
@@ -28,8 +29,7 @@ export const { auth, handlers, signIn, signOut } = NextAuth({
       session.user.username = token.username as string;
       session.user.role = token.role as string;
       session.user.tenantId = token.tenantId as string;
-      session.user.inventoryAccess = (token.inventoryAccess as boolean) ?? false;
-      session.user.inventoryPermissions = (token.inventoryPermissions as string[]) ?? [];
+      Object.assign(session.user, sessionAccess(token));
 
       return isStandalone ? refreshStandaloneSession(session, token) : session;
     },

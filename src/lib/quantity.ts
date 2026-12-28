@@ -22,3 +22,13 @@ export function sumQty(values: Iterable<number>): number {
   for (const v of values) total += v;
   return roundQty(total);
 }
+
+/**
+ * Stock con el que quedará un producto al contar `counted` como inicial donde antes había `base`
+ * (el stock de inicio del día, o el conteo inicial previo). Lo registrado durante el día se
+ * conserva. Devuelve null si no queda en negativo.
+ */
+export function negativeAfterCount(counted: number, base: number, currentStock: number): number | null {
+  const stock = roundQty(currentStock + counted - base);
+  return stock < 0 ? stock : null;
+}

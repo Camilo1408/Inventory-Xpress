@@ -10,6 +10,8 @@ declare module "next-auth" {
       tenantId: string;
       inventoryAccess: boolean;
       inventoryPermissions: string[];
+      /** Nómina lleva sin responder más del tope: la sesión existe, pero sin acceso. */
+      nominaOutage?: boolean;
     };
   }
   interface User {
@@ -25,6 +27,9 @@ declare module "next-auth" {
 
 declare module "next-auth/jwt" {
   interface JWT {
+    /** Solo integrated: desde cuándo no responde Nómina, y si ya pasó el tope (session-check.ts). */
+    nominaFailingSince?: number;
+    nominaOutage?: boolean;
     role: string;
     tenantId: string;
     username: string;

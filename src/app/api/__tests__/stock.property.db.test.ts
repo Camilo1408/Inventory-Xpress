@@ -79,7 +79,7 @@ it("cualquier secuencia: stock = inicial + Σ movimientos; ningún movimiento lo
         const { _sum } = await prisma.stockMovement.aggregate({ _sum: { quantity: true } });
         expect(stock, JSON.stringify(c)).toBe(roundQty(INITIAL + (_sum.quantity ?? 0)));
         if (!res.ok) expect(stock, `rechazada: ${JSON.stringify(c)}`).toBe(before);
-        // Abrir, corregir el inicial o descartar sí pueden dejarlo negativo si el conteo
+        // Abrir, corregir el inicial o descartar sin cierre previo sí pueden dejarlo negativo si el conteo
         // contradice los movimientos ya registrados del día (ver DOCUMENTACION §25).
         if (["move", "correct", "remove"].includes(c.op) && stock < 0) expect(stock).toBeGreaterThanOrEqual(before);
         if (c.op === "close" && res.ok) expect(stock).toBe(c.count);

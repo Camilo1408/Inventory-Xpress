@@ -77,6 +77,18 @@ export function bottleStock(
 }
 
 /**
+ * Inverso de `bottleStock`: con qué nivel y reserva se llega a `stock`. Conserva la botella
+ * abierta mientras alcance; sin existencias no hay botella abierta.
+ */
+export function bottleForStock(
+  level: string | null | undefined,
+  stock: number
+): { level: string | null; reserve: number } {
+  if (stock <= 0) return { level: null, reserve: 0 };
+  return { level: level ?? null, reserve: level != null ? stock - 1 : stock };
+}
+
+/**
  * Reparte una entrada de N botellas cerradas sobre el estado actual del producto:
  *   - Si NO hay botella abierta ni reserva (level == null && reserva == 0), se
  *     destapa una botella "Llena" y las restantes van a la reserva.

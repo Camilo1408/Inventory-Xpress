@@ -1,7 +1,7 @@
 import { auth } from "@/lib/auth";
 import { prisma } from "@/lib/db";
 import { canDailyCategory, canDoStockCount, canReopenDailyInventory, type DailyAction } from "@/lib/permissions";
-import { isBottleTrackedSlug, isBottleLevel, isShotsCopeoTrackedSlug } from "@/lib/bottle";
+import { bottleForStock, isBottleTrackedSlug, isBottleLevel, isShotsCopeoTrackedSlug } from "@/lib/bottle";
 import { audit, auditInTx } from "@/lib/audit";
 import { HttpError } from "@/lib/http-error";
 import { roundQty } from "@/lib/quantity";
@@ -538,8 +538,10 @@ async function handlePatch(
  *  No aplica a jornadas cerradas: esas ya generaron movimientos de cierre y stock
  *  consolidado; para corregirlas se usa "reopen".
  *
- *  Revierte cualquier ajuste de stock hecho al abrir ("daily_open_adjust") antes
- *  de borrar, y borra el registro (los DailyInventoryItem caen en cascada).
+ *  Revierte todo lo que la jornada movió —el ajuste de apertura y, si se reabrió, su cierre—
+ *  y borra el registro (los DailyInventoryItem caen en cascada). Los productos
+ *  que una jornada posterior ya contó conservan su stock. Responde 409 si revertir el cierre
+ *  dejaría un producto en negativo.
  */
 async function handleDelete(
   req: NextRequest,
@@ -593,23 +595,53 @@ async function handleDelete(
       if (!current) throw new HttpError(404, "Inventario no encontrado");
       if (current.status !== "open") throw new HttpError(409, "Solo se pueden descartar jornadas abiertas");
 
-      // Revertir el ajuste de stock hecho al abrir, si lo hubo.
-      const itemIds = current.items.map((i) => i.id);
-      const adjustments = await tx.stockMovement.findMany({
-        where: { dailyInventoryItemId: { in: itemIds }, source: "daily_open_adjust" },
-        select: { productId: true, quantity: true },
+      // Todo lo que la jornada hizo con el stock: el ajuste de apertura y, si se reabrió, los
+      // movimientos de su cierre. Los manuales del día no llevan ítem y se conservan.
+      const own = await tx.stockMovement.findMany({
+        where: { dailyInventoryItemId: { in: current.items.map((i) => i.id) } },
+        select: { id: true, productId: true, quantity: true, source: true },
       });
+      // Si una jornada posterior ya contó el producto, su stock viene de ese conteo: revertir lo
+      // de esta lo falsearía. Esos productos conservan stock y movimientos.
+      const recounted = new Set((await tx.dailyInventoryItem.findMany({
+        where: { productId: { in: own.map((m) => m.productId) }, dailyInventory: { date: { gt: current.date } } },
+        select: { productId: true },
+        distinct: ["productId"],
+      })).map((i) => i.productId));
+      const toRevert = own.filter((m) => !recounted.has(m.productId));
+
+      const net = new Map<string, number>();
+      for (const m of toRevert) net.set(m.productId, roundQty((net.get(m.productId) ?? 0) + m.quantity));
+      const closedIds = new Set(
+        toRevert.filter((m) => m.source !== "daily_open_adjust" && m.quantity !== 0).map((m) => m.productId)
+      );
+
       const products = await tx.product.findMany({
-        where: { id: { in: adjustments.map((a) => a.productId) } },
-        select: { id: true, currentStock: true },
+        where: { id: { in: [...net.keys()] } },
+        select: { id: true, name: true, currentStock: true, bottleLevel: true, category: { select: { slug: true } } },
       });
-      const stock = new Map(products.map((p) => [p.id, p.currentStock]));
-      await bulkUpdate(tx, "Product", ["currentStock"], adjustments
-        .filter((adj) => adj.quantity !== 0)
-        .map((adj) => ({ id: adj.productId, currentStock: roundQty((stock.get(adj.productId) ?? 0) - adj.quantity) })));
-      // dailyInventoryItemId no tiene FK en cascada en StockMovement: limpiar
-      // explícitamente los movimientos de apertura antes de borrar la jornada.
-      await tx.stockMovement.deleteMany({ where: { dailyInventoryItemId: { in: itemIds }, source: "daily_open_adjust" } });
+      const reverted = products
+        .filter((p) => net.get(p.id) !== 0)
+        .map((p) => ({ ...p, stock: roundQty(p.currentStock - (net.get(p.id) ?? 0)) }));
+      const negative = reverted.find((p) => p.stock < 0 && closedIds.has(p.id));
+      if (negative) {
+        throw new HttpError(
+          409,
+          `No se puede descartar: ${negative.name} quedaría en negativo porque ya hubo salidas después del cierre. ` +
+            `Corrige los conteos y vuelve a cerrarla.`,
+        );
+      }
+      await bulkUpdate(tx, "Product", ["currentStock"], reverted.map((p) => ({ id: p.id, currentStock: p.stock })));
+      // Licores: la reserva acompaña al stock. El nivel queda en el último contado (el anterior no se guarda).
+      await bulkUpdate(tx, "Product", ["bottleLevel", "reserveBottles"], reverted
+        .filter((p) => isBottleTrackedSlug(p.category?.slug))
+        .map((p) => {
+          const { level, reserve } = bottleForStock(p.bottleLevel, p.stock);
+          return { id: p.id, bottleLevel: level, reserveBottles: reserve };
+        }));
+
+      // dailyInventoryItemId no tiene FK en cascada en StockMovement: se borran a mano.
+      await tx.stockMovement.deleteMany({ where: { id: { in: toRevert.map((m) => m.id) } } });
       await tx.dailyInventory.delete({ where: { id } }); // items en cascada
       await auditInTx(tx, {
         action: "daily.delete", entityType: "DailyInventory", entityId: id,

@@ -6,7 +6,8 @@ Primero que el restaurante pueda trabajar; después la causa. Anota la hora y lo
 
 1. Abrir `https://<dominio>/api/health`.
    - **`{"status":"ok"}`**: el servidor y la base responden. Si nadie puede entrar y el cliente usa
-     Nómina, revisar que Nómina abra: sin ella no se inicia sesión, pero quien ya entró sigue.
+     Nómina, revisar que Nómina abra: sin ella no se inicia sesión, y quien ya entró
+     sigue 4 horas como mucho. Después ve «Nómina no responde» y se recupera solo cuando vuelva.
    - **`{"status":"error"}` (503)**: falla la base. Ver la página de estado de Turso y que
      `TURSO_DATABASE_URL` y `TURSO_AUTH_TOKEN` sigan vigentes en Vercel.
    - **No responde o 500**: falla el despliegue. Vercel → proyecto → Logs. "Configuración de entorno

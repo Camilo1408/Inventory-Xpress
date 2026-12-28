@@ -580,7 +580,11 @@ Los conteos admiten **fracciones** (`1/2`, `7 1/2`, `0.5`; ver `parseCount` en e
 Sobre una **jornada abierta** hay dos acciones adicionales gobernadas por la clave `:edit` de
 la categoría (`canDailyCategory(user, slug, "edit")`, misma que reabrir; con fallback por rol
 admin): **Editar conteo inicial** (vuelve al formulario de apertura para corregir) y
-**Descartar jornada** (elimina la jornada del día). La vista de cierre muestra por producto
+**Descartar jornada** (elimina la jornada y revierte lo que ajustó en el stock: la apertura y, si
+fue reabierta, también su cierre; los movimientos manuales se conservan). Los productos que una
+jornada posterior ya contó conservan su stock, porque viene de ese conteo. Responde **409** si
+revertir el cierre dejaría un producto en negativo. En los licores la reserva se recalcula y el nivel queda
+en el último contado. La vista de cierre muestra por producto
 `Inicial · Entradas reg. · Salidas reg. · Entrada/Salida NR · Esperado · Conteo real`, donde
 la columna **Esperado = inicial + entradas registradas − salidas registradas**. Cuentan los
 movimientos **manuales** del día (`source = null`) de los tres tipos: `ENTRY` y los
@@ -893,13 +897,14 @@ El inventario sigue abierto: el restaurante no debe parar porque Nómina se caig
 espera como mucho 3 s y, tras un fallo, no se repite en 15 s. Vale lo último que Nómina respondió
 sobre esa sesión y, si esa instancia no sabe nada de ella, lo que traía su JWT.
 
-**Riesgo aceptado:** durante la caída puede seguir entrando alguien a quien se desactivó o se le
-quitó un permiso, si la instancia que lo atiende no alcanzó a saberlo. Hoy no hay un tope: la
-sesión dura 12 h, pero se renueva con el uso.
+**Tope de 4 horas** (`OUTAGE_LIMIT_MS`), contadas desde que Nómina empezó a fallar para esa
+sesión. Al cumplirse, la sesión queda sin acceso ni permisos y se muestra «Nómina no responde».
+No se cierra: en cuanto Nómina contesta, el usuario sigue sin volver a entrar. El inicio de la
+falla va en el JWT (`nominaFailingSince`) y en la memoria de cada instancia; cuenta el más antiguo.
 
-**Límite propuesto, sin implementar:** guardar en la sesión la hora de la última verificación y
-pedir entrar de nuevo si pasan 4 h sin lograr una. Cubre una caída corriente sin parar un turno;
-con una más larga, el inventario también se detendría.
+**Riesgo aceptado:** durante esas 4 h puede seguir entrando alguien a quien se desactivó o se le
+quitó un permiso, si la instancia que lo atiende no alcanzó a saberlo. A cambio, una caída de más
+de 4 h también detiene el inventario. Quien entre por primera vez en la caída cuenta desde ahí.
 
 ## 21. Auditabilidad y trazabilidad
 
@@ -1014,7 +1019,9 @@ Ver `docs/runbooks/releases-y-multicliente.md` (fuente de verdad). Resumen:
   inventario ya expone el endpoint y el webhook).
 - El stock de un producto numérico puede quedar **negativo al abrir una jornada, corregir su
   conteo inicial o descartarla**, si ese conteo contradice los movimientos ya registrados del
-  día. Es visible en la pantalla y el cierre lo corrige. Ningún movimiento lo deja negativo.
+  día. No se bloquea: la pantalla avisa con cuánto quedará antes de confirmar
+  (`negativeAfterCount`), la jornada abierta muestra los productos en negativo y el cierre lo
+  corrige. Ningún movimiento lo deja negativo.
 - Cambiar feature flags requiere **rebuild** (no es runtime puro).
 - El almacenamiento de backups es GitHub Actions Artifacts (aún **no** Cloudflare R2).
 

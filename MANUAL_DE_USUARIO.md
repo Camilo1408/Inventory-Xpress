@@ -373,7 +373,14 @@ categoría, o un rol administrador):
 - **Editar conteo inicial:** vuelve a la pantalla de conteo inicial para corregir los valores
   con los que abrió la jornada.
 - **Descartar jornada:** elimina por completo la jornada del día (como si no se hubiera
-  abierto), para empezar de cero. Úselo con cuidado.
+  abierto), para empezar de cero. Si la había cerrado y reabierto, también se deshace lo que
+  ajustó ese cierre. Las entradas y salidas que registró a mano se conservan, y los productos
+  que ya contó en una jornada posterior no cambian. Si algún producto quedaría en negativo, el
+  sistema no deja descartarla: corrija los conteos y vuelva a cerrarla. Úselo con cuidado.
+
+> **Aviso «quedará en negativo»:** aparece si el conteo inicial no alcanza para las salidas ya
+> registradas ese día. Puede continuar, pero casi siempre indica un conteo o una salida mal
+> digitados: revíselos. Mientras siga así, la jornada muestra el recuadro **Stock en negativo**.
 
 ### 6.4 Reabrir una jornada cerrada
 
