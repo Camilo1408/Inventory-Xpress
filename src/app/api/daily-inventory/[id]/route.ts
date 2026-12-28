@@ -4,6 +4,7 @@ import { canDailyCategory, canDoStockCount, canReopenDailyInventory, type DailyA
 import { bottleForStock, isBottleTrackedSlug, isBottleLevel, isShotsCopeoTrackedSlug } from "@/lib/bottle";
 import { audit, auditInTx } from "@/lib/audit";
 import { HttpError } from "@/lib/http-error";
+import { rejectNegativeCount } from "@/lib/negative-count";
 import { roundQty } from "@/lib/quantity";
 import type { Prisma } from "@/generated/prisma/client";
 import { bulkUpdate } from "@/lib/bulk-update";
@@ -137,7 +138,7 @@ async function handlePatch(
         const candidateProducts = catIds.length
           ? await tx.product.findMany({
               where: { id: { in: initialCounts.map((ic) => ic.productId) }, active: true, categoryId: { in: catIds } },
-              select: { id: true, currentStock: true, category: { select: { slug: true } } },
+              select: { id: true, name: true, unit: true, currentStock: true, category: { select: { slug: true } } },
             })
           : [];
         const productById = new Map(candidateProducts.map((p) => [p.id, p]));
@@ -145,10 +146,11 @@ async function handlePatch(
 
         // Ajustes de apertura existentes (para editar en vez de duplicar).
         const existingAdjust = await tx.stockMovement.findMany({
-          where: { dailyInventoryItemId: { in: inventory.items.map((i) => i.id) }, source: "daily_open_adjust" },
-          select: { id: true, dailyInventoryItemId: true, quantity: true },
+          where: { dailyInventoryItemId: { in: inventory.items.map((i) => i.id) }, source: { in: ["daily_open_adjust", "daily_close_adjust"] } },
+          select: { id: true, dailyInventoryItemId: true, source: true, quantity: true },
         });
-        const adjustByItem = new Map(existingAdjust.map((m) => [m.dailyInventoryItemId!, m]));
+        const adjustOf = (itemId: string, source: string) =>
+          existingAdjust.find((m) => m.dailyInventoryItemId === itemId && m.source === source);
 
         const note = `Corrección de conteo inicial (jornada abierta) por ${userName} — inventario diario ${inventory.date}`;
 
@@ -159,9 +161,31 @@ async function handlePatch(
         // Lo que una jornada posterior ya contó conserva su stock (RN-I09).
         const later = await laterDailies([...productById.keys()], inventory.date, tx);
         const compensate: { productId: string; delta: number }[] = [];
-        const moveStock = async (product: { id: string; currentStock: number }, delta: number) => {
-          if (later.recount.has(product.id)) compensate.push({ productId: product.id, delta });
-          else await tx.product.update({ where: { id: product.id }, data: { currentStock: roundQty(product.currentStock + delta) } });
+        const result: { productId: string; name: string; unit: string; stock: number }[] = [];
+        const moveStock = async (product: (typeof candidateProducts)[number], delta: number) => {
+          if (later.recount.has(product.id)) {
+            compensate.push({ productId: product.id, delta });
+            return;
+          }
+          const stock = roundQty(product.currentStock + delta);
+          await tx.product.update({ where: { id: product.id }, data: { currentStock: stock } });
+          // Subir el conteo siempre se admite: acerca el stock a cero si ya estaba en negativo.
+          if (delta < 0) result.push({ productId: product.id, name: product.name, unit: product.unit, stock });
+        };
+        /** Suma `quantity` al movimiento automático del ítem, o lo crea. */
+        const addAuto = async (item: { id: string; productId: string }, source: string, quantity: number, notes: string) => {
+          const existing = adjustOf(item.id, source);
+          const total = roundQty((existing?.quantity ?? 0) + quantity);
+          if (existing) {
+            await tx.stockMovement.update({ where: { id: existing.id }, data: { quantity: total, notes } });
+          } else if (total !== 0) {
+            await tx.stockMovement.create({
+              data: {
+                productId: item.productId, type: "ADJUSTMENT", quantity: total, notes,
+                userId, userName, dailyInventoryItemId: item.id, source,
+              },
+            });
+          }
         };
         for (const ic of initialCounts) {
           const prod = productById.get(ic.productId);
@@ -177,21 +201,15 @@ async function handlePatch(
             // delta respecto al conteo inicial PREVIO: preserva movimientos manuales
             // que ya hayan ocurrido hoy después de abrir la jornada.
             const delta = roundQty(ic.initialCount - item.initialCount);
-            const existing = adjustByItem.get(item.id);
-            const newAdjustQty = roundQty((existing?.quantity ?? 0) + delta);
-
             await tx.dailyInventoryItem.update({ where: { id: item.id }, data: { initialCount: ic.initialCount } });
-            if (existing) {
-              await tx.stockMovement.update({ where: { id: existing.id }, data: { quantity: newAdjustQty, notes: note } });
-            } else if (newAdjustQty !== 0) {
-              await tx.stockMovement.create({
-                data: {
-                  productId: ic.productId, type: "ADJUSTMENT", quantity: newAdjustQty, notes: note,
-                  userId, userName, dailyInventoryItemId: item.id, source: "daily_open_adjust",
-                },
-              });
+            await addAuto(item, "daily_open_adjust", delta, note);
+            if (item.finalCount !== null && !later.recount.has(ic.productId)) {
+              // Jornada reabierta: el stock viene del conteo final, más reciente que el inicial. La
+              // corrección se compensa en el cierre, que se recalcula completo al volver a cerrar.
+              await addAuto(item, "daily_close_adjust", roundQty(-delta), note);
+            } else {
+              await moveStock(prod, delta);
             }
-            await moveStock(prod, delta);
           } else {
             // ── Producto NUEVO (creado durante la jornada): se suma al conteo ──────
             // Reconcilia el stock igual que la apertura: delta = conteo − stock de inicio del día.
@@ -210,6 +228,7 @@ async function handlePatch(
             }
           }
         }
+        await rejectNegativeCount(tx, "guardar la corrección", inventory.date, result);
         await compensateLater(tx, later, compensate, { userId, userName, date: inventory.date });
 
         await auditInTx(tx, {

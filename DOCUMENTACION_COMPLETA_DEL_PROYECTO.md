@@ -346,6 +346,7 @@ Las de integración cubren las reglas de negocio del Plan de Calidad:
 | RN-I06 | Alerta cuando `currentStock ≤ minStock` | `alerts.db.test.ts`, `bottle.test.ts` |
 | RN-I07 | Autorización por clave `inventory:*`, no por rol (salvo PROPRIETARY, §15.5) | `permissions.test.ts` y las tres de integración |
 | RN-I08 | Corregir o eliminar un movimiento exige `inventory:movements:edit` y queda en auditoría | `movements.db.test.ts` |
+| RN-I10 | Abrir una jornada o corregir su conteo inicial no deja ningún producto en negativo: responde 409 con el producto y sus salidas | `daily-inventory.db.test.ts`, `stock.property.db.test.ts` |
 
 Toda prueba de integración termina con `expectLedger`: el stock actual debe ser igual al
 stock de partida más la suma de sus movimientos.
@@ -354,7 +355,7 @@ stock de partida más la suma de sus movimientos.
 
 - **Propiedades** (`fast-check`, corren con `pnpm test`): secuencias al azar de movimientos,
   correcciones y acciones de jornada. Para cualquiera de ellas, stock = inicial + suma de
-  movimientos y ningún movimiento lo deja negativo. Para buscar más casos:
+  movimientos y ningún movimiento ni conteo lo deja negativo. Para buscar más casos:
   `FC_SEED=123 FC_RUNS=500 pnpm vitest run stock.property`. `fc.assert` siempre lleva `await`.
 - **Mutación** (`pnpm test:mutation`, unos 2 minutos, fuera del CI): Stryker cambia el código a
   propósito y comprueba que alguna prueba falle. Falla por debajo del 80 %. Correrla al tocar
@@ -821,6 +822,11 @@ Con ≥1 botella en reserva **no** alerta. Un producto sin nivel registrado (`nu
   contó. La diferencia se compensa en esa jornada: en su ajuste de apertura o, si es un licor por
   botella, en el de su cierre (`src/lib/later-dailies.ts`). Un licor solo se considera contado
   cuando la jornada posterior se cerró. Los productos sin conteo posterior sí quedan en el corregido.
+- **Conteo inicial sin negativos (RN-I10):** abrir o corregir el conteo inicial responde **409** y
+  no guarda nada si algún producto quedaría en negativo (`src/lib/negative-count.ts`). No aplica a
+  lo que una jornada posterior ya contó, y subir un conteo se admite aunque el stock ya viniera en
+  negativo. En una jornada **reabierta** el stock viene del conteo final: corregir el inicial no lo
+  mueve, se compensa en `daily_close_adjust` y se recalcula al volver a cerrar.
 - El formulario de cierre pre-llena las botellas con el **estado vivo del producto**, no con
   el snapshot de la apertura.
 
@@ -1021,23 +1027,16 @@ Ver `docs/runbooks/releases-y-multicliente.md` (fuente de verdad). Resumen:
   (`BOTTLE_TRACKING_SLUGS`); depende de que ese slug sea estable y no es configurable por
   cliente todavía.
 - El backup **no** respalda imágenes de producto (Vercel Blob), solo bases de datos.
-- El sync de permisos por categoría con Nómina está **pendiente del lado de Nómina** (el
-  inventario ya expone el endpoint y el webhook).
-- El stock de un producto numérico puede quedar **negativo al abrir una jornada, corregir su
-  conteo inicial o descartarla**, si ese conteo contradice los movimientos ya registrados del
-  día. No se bloquea: la pantalla avisa con cuánto quedará antes de confirmar
-  (`negativeAfterCount`), la jornada abierta muestra los productos en negativo y el cierre lo
-  corrige. Ningún movimiento lo deja negativo.
+- El stock de un producto numérico solo puede quedar **negativo al descartar** una jornada que
+  nunca se cerró, si la apertura lo había subido y ya hubo salidas. No se bloquea porque sirve para
+  deshacer una apertura equivocada; volver a abrirla exige un conteo que alcance (RN-I10).
 - Cambiar feature flags requiere **rebuild** (no es runtime puro).
-- El almacenamiento de backups es GitHub Actions Artifacts (aún **no** Cloudflare R2).
 
 ## 26. Posibles mejoras futuras
 
 - Hacer configurable por cliente el conjunto de subcategorías con control por botella
   (hoy fijo en `cocteles`).
-- Migrar el almacenamiento de backups a Cloudflare R2 al crecer el número de clientes e
-  incluir el respaldo de imágenes de producto.
-- Completar la sincronización de permisos por categoría en Nómina.
+- Incluir en el respaldo las imágenes de producto.
 - Panel de administración del registro de clientes.
 
 ## 27. Inconsistencias detectadas

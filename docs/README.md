@@ -22,7 +22,7 @@ Vigente y de consulta habitual.
 | [`BACKUP.md`](BACKUP.md) | Sistema de backups per-cliente: cómo funciona, secrets, restauración, prueba de integridad |
 | [`INCIDENTES.md`](INCIDENTES.md) | Qué hacer si se cae, si el stock no cuadra, si un usuario está comprometido o para revertir un despliegue |
 | [`runbooks/releases-y-multicliente.md`](runbooks/releases-y-multicliente.md) | Modelo de ramas puntero, flujo de release (demo → promoción a clientes), feature flags, alta de cliente nuevo |
-| [`NOMINA-SYNC-PERMISOS-CATEGORIAS.md`](NOMINA-SYNC-PERMISOS-CATEGORIAS.md) | Contrato de sincronización de permisos por categoría con Nómina Xpress (lado inventario listo; pendiente en Nómina) |
+| [`NOMINA-SYNC-PERMISOS-CATEGORIAS.md`](NOMINA-SYNC-PERMISOS-CATEGORIAS.md) | Contrato de sincronización de permisos por categoría con Nómina Xpress (implementado en los dos lados) |
 
 ## Referencia histórica
 

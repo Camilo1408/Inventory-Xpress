@@ -324,9 +324,11 @@ function DiscrepancyDialog({
   setNotes,
   onConfirm,
   loading,
+  error,
 }: {
   open: boolean;
   onOpenChange: (v: boolean) => void;
+  error: string | null;
   rows: DiscRow[];
   notes: Record<string, string>;
   setNotes: React.Dispatch<React.SetStateAction<Record<string, string>>>;
@@ -373,6 +375,7 @@ function DiscrepancyDialog({
             </div>
           ))}
         </div>
+        <RejectedCount message={error} />
         <DialogFooter className="gap-2">
           <Button variant="outline" onClick={() => onOpenChange(false)} disabled={loading}>
             Volver y revisar
@@ -401,12 +404,24 @@ function TodayMovesHint({ product, block }: { product: Product; block?: boolean 
   );
 }
 
-// Aviso (no bloquea): el conteo contradice las salidas ya registradas y deja el stock en negativo.
+// El conteo contradice las salidas ya registradas y dejaría el stock en negativo. Solo avisa: quien
+// rechaza es el servidor, que ve los movimientos registrados desde otro equipo (RN-I10).
 function NegativeHint({ stock, unit }: { stock: number | null; unit: string }) {
   if (stock === null) return null;
   return (
     <p className="text-xs font-medium text-red-600" role="alert">
-      Con los movimientos ya registrados quedará en {formatStock(stock, unit)}. Revisa el conteo o las salidas.
+      Con las salidas ya registradas quedaría en {formatStock(stock, unit)}. Revisa el conteo o registra la entrada que falte.
+    </p>
+  );
+}
+
+// Motivo por el que el servidor no aceptó el conteo. Queda a la vista mientras se corrige.
+function RejectedCount({ message }: { message: string | null }) {
+  if (!message) return null;
+  return (
+    <p className="flex gap-2 rounded-md border border-red-200 bg-red-50 p-3 text-sm text-red-800" role="alert">
+      <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+      <span>{message}</span>
     </p>
   );
 }
@@ -443,6 +458,7 @@ function CreateView({ date, allProducts, category }: { date: string; allProducts
   const [discDialog, setDiscDialog] = useState(false);
   const [discRows, setDiscRows] = useState<DiscRow[]>([]);
   const [discNotes, setDiscNotes] = useState<Record<string, string>>({});
+  const [openError, setOpenError] = useState<string | null>(null);
   const { highlightedId, jumpTo } = useProductJump();
   const jumpOptions = useMemo<JumpOption[]>(
     () => allProducts.map((p) => ({ id: p.id, name: p.name, group: categoryName(p) })),
@@ -529,8 +545,10 @@ function CreateView({ date, allProducts, category }: { date: string; allProducts
     });
   }
 
-  async function submitItems(items: StartItem[]) {
+  /** `inDialog`: el motivo de un rechazo se muestra en el diálogo abierto, no en un aviso que se va. */
+  async function submitItems(items: StartItem[], inDialog = false) {
     setLoading(true);
+    setOpenError(null);
     const res = await fetch("/api/daily-inventory", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -539,10 +557,13 @@ function CreateView({ date, allProducts, category }: { date: string; allProducts
     setLoading(false);
     if (res.ok) {
       toast.success("Inventario del día iniciado");
+      setDiscDialog(false);
       router.refresh();
     } else {
       const data = (await res.json()) as { error?: string };
-      toast.error(data.error ?? "Error al iniciar inventario");
+      const message = data.error ?? "Error al iniciar inventario";
+      if (inDialog) setOpenError(message);
+      else toast.error(message);
     }
   }
 
@@ -573,6 +594,7 @@ function CreateView({ date, allProducts, category }: { date: string; allProducts
     if (rows.length > 0) {
       setPendingItems(items);
       setDiscRows(rows);
+      setOpenError(null);
       setDiscDialog(true);
       return;
     }
@@ -797,10 +819,10 @@ function CreateView({ date, allProducts, category }: { date: string; allProducts
             const note = discNotes[i.productId]?.trim();
             return note ? { ...i, note } : i;
           });
-          setDiscDialog(false);
-          void submitItems(withNotes);
+          void submitItems(withNotes, true);
         }}
         loading={loading}
+        error={openError}
       />
     </>
   );
@@ -965,6 +987,10 @@ function OpenView({
     () => new Map(inventory.items.map((i) => [i.productId, i.initialCount])),
     [inventory.items]
   );
+  const closedProductIds = useMemo(
+    () => new Set(inventory.items.filter((i) => i.finalCount !== null).map((i) => i.productId)),
+    [inventory.items]
+  );
   const negativeItems = inventory.items.filter((i) => i.product.currentStock < 0);
   const { highlightedId, jumpTo } = useProductJump();
   const jumpOptions = useMemo<JumpOption[]>(
@@ -1004,6 +1030,7 @@ function OpenView({
   const [editInitialDialog, setEditInitialDialog] = useState(false);
   const [editInitialCounts, setEditInitialCounts] = useState<Record<string, string>>({});
   const [savingInitial, setSavingInitial] = useState(false);
+  const [initialError, setInitialError] = useState<string | null>(null);
 
   function openEditInitial() {
     const initialByProduct = new Map(
@@ -1019,6 +1046,7 @@ function OpenView({
         })
       )
     );
+    setInitialError(null);
     setEditInitialDialog(true);
   }
 
@@ -1027,6 +1055,7 @@ function OpenView({
       .map(([productId, v]) => ({ productId, initialCount: parseField(v) ?? 0 }))
       .filter((ic) => ic.initialCount >= 0);
     setSavingInitial(true);
+    setInitialError(null);
     const res = await fetch(`/api/daily-inventory/${inventory.id}`, {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
@@ -1039,7 +1068,7 @@ function OpenView({
       router.refresh();
     } else {
       const data = (await res.json()) as { error?: string };
-      toast.error(data.error ?? "Error al corregir el conteo inicial");
+      setInitialError(data.error ?? "Error al corregir el conteo inicial");
     }
   }
 
@@ -1719,14 +1748,18 @@ function OpenView({
                     disabled={savingInitial}
                   />
                 </div>
-                <NegativeHint
-                  stock={negativeAfterCount(counted, initialByProduct.get(p.id) ?? p.openingStock, p.currentStock)}
-                  unit={p.unit}
-                />
+                {/* Reabierta: el stock viene del conteo final y corregir el inicial no lo mueve. */}
+                {!closedProductIds.has(p.id) && (
+                  <NegativeHint
+                    stock={negativeAfterCount(counted, initialByProduct.get(p.id) ?? p.openingStock, p.currentStock)}
+                    unit={p.unit}
+                  />
+                )}
                 </div>
               );
             })}
           </div>
+          <RejectedCount message={initialError} />
           <DialogFooter className="gap-2">
             <Button variant="outline" onClick={() => setEditInitialDialog(false)} disabled={savingInitial}>
               Cancelar

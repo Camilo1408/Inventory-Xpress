@@ -545,6 +545,118 @@ describe("Reabrir, corregir el conteo inicial y descartar", () => {
   });
 });
 
+describe("Un conteo inicial nunca deja el stock en negativo (RN-I10)", () => {
+  const editInitial = (id: string, ...counts: [string, number][]) =>
+    patch(id, { action: "editInitial", initialCounts: counts.map(([productId, initialCount]) => ({ productId, initialCount })) });
+
+  it("[NEG] abrir contando menos de lo que ya salió hoy se rechaza completo y dice por qué", async () => {
+    await move({ productId: a.id, type: "EXIT", quantity: 6 });
+    const res = await open(cocina.id, [{ productId: a.id, initialCount: 2 }, { productId: b.id, initialCount: 9 }]);
+    expect(res.status).toBe(409);
+    const { error } = await res.json();
+    expect(error).toContain("No se puede abrir la jornada: Tiramisú quedaría en -4 porción (salidas registradas: 6 porción)");
+    expect(error).not.toContain("Panna cotta");
+    expect(await prisma.dailyInventory.count()).toBe(0);
+    expect(await stockOf(a.id)).toBe(4);
+    expect(await stockOf(b.id)).toBe(5); // el otro producto tampoco se ajustó
+    expect(await prisma.auditLog.count({ where: { action: "daily.open" } })).toBe(0);
+  });
+
+  it("[LIM] contar justo lo que salió deja 0; registrar la entrada que faltaba deja abrir", async () => {
+    await move({ productId: a.id, type: "EXIT", quantity: 6 });
+    await move({ productId: b.id, type: "EXIT", quantity: 3 });
+    const items = [{ productId: a.id, initialCount: 6 }, { productId: b.id, initialCount: 1 }];
+    expect((await open(cocina.id, items)).status).toBe(409);
+    await move({ productId: b.id, type: "ENTRY", quantity: 2 });
+    expect((await open(cocina.id, items)).status).toBe(201);
+    expect(await stockOf(a.id)).toBe(0);
+    expect(await stockOf(b.id)).toBe(0);
+    await expectLedger(a.id, 10);
+    await expectLedger(b.id, 5);
+  });
+
+  it("[NEG] con muchos productos nombra tres y cuenta el resto", async () => {
+    const { categoryId } = await prisma.product.findUniqueOrThrow({ where: { id: a.id } });
+    const items: { productId: string; initialCount: number }[] = [];
+    for (const name of ["P1", "P2", "P3", "P4", "P5"]) {
+      const p = await prisma.product.create({ data: { name, unit: "u", currentStock: 5, categoryId } });
+      await move({ productId: p.id, type: "EXIT", quantity: 2 });
+      items.push({ productId: p.id, initialCount: 0 });
+    }
+    const { error } = await (await open(cocina.id, items)).json();
+    expect(error.match(/quedaría en/g)).toHaveLength(3);
+    expect(error).toContain(" y 2 más.");
+  });
+
+  it("[NEG] corregir el conteo inicial por debajo de las salidas se rechaza sin cambiar nada", async () => {
+    const id = await openId(cocina.id, [{ productId: a.id, initialCount: 10 }, { productId: b.id, initialCount: 5 }]);
+    await move({ productId: a.id, type: "EXIT", quantity: 7 });
+    const res = await editInitial(id, [b.id, 8], [a.id, 6]);
+    expect(res.status).toBe(409);
+    expect((await res.json()).error).toContain("No se puede guardar la corrección: Tiramisú quedaría en -1 porción (salidas registradas: 7 porción)");
+    expect(await stockOf(a.id)).toBe(3);
+    expect(await stockOf(b.id)).toBe(5);
+    expect(await autoMovements(b.id)).toEqual([]);
+    expect((await editInitial(id, [a.id, 7])).status).toBe(200);
+    expect(await stockOf(a.id)).toBe(0);
+  });
+
+  it("[NEG] un producto que se agrega a la jornada abierta tampoco puede quedar en negativo", async () => {
+    const id = await openId(cocina.id, [{ productId: a.id, initialCount: 10 }]);
+    await move({ productId: b.id, type: "EXIT", quantity: 4 });
+    expect((await editInitial(id, [b.id, 3])).status).toBe(409);
+    expect(await prisma.dailyInventoryItem.count()).toBe(1);
+    expect((await editInitial(id, [b.id, 4])).status).toBe(200);
+    expect(await stockOf(b.id)).toBe(0);
+    await expectLedger(b.id, 5);
+  });
+
+  it("un stock que ya venía en negativo se puede corregir hacia arriba, aunque no llegue a cero", async () => {
+    const id = await openId(cocina.id, [{ productId: a.id, initialCount: 10 }]);
+    await prisma.product.update({ where: { id: a.id }, data: { currentStock: -5 } });
+    expect((await editInitial(id, [a.id, 12])).status).toBe(200);
+    expect(await stockOf(a.id)).toBe(-3);
+    expect((await editInitial(id, [a.id, 11])).status).toBe(409);
+  });
+
+  it("en una jornada reabierta, corregir el inicial no mueve el stock contado y volver a cerrar cuadra", async () => {
+    const id = await openId(cocina.id, [{ productId: a.id, initialCount: 10 }]);
+    await move({ productId: a.id, type: "EXIT", quantity: 3 });
+    await close(id, [{ productId: a.id, finalCount: 2 }]); // faltaban 5: el inicial real era 5
+    await patch(id, { action: "reopen", reason: "El inicial estaba mal" });
+
+    expect((await editInitial(id, [a.id, 5])).status).toBe(200);
+    expect(await stockOf(a.id)).toBe(2);
+    await expectLedger(a.id, 10);
+
+    expect((await close(id, [{ productId: a.id, finalCount: 2 }])).status).toBe(200);
+    expect(await stockOf(a.id)).toBe(2);
+    const auto = (await autoMovements(a.id)).filter((m) => m.quantity !== 0);
+    expect(auto.map((m) => [m.source, m.quantity])).toEqual([["daily_open_adjust", -5]]); // ya no falta nada
+    await expectLedger(a.id, 10);
+  });
+
+  it("descartar una jornada reabierta y corregida devuelve el stock de antes", async () => {
+    const id = await openId(cocina.id, [{ productId: a.id, initialCount: 10 }]);
+    await close(id, [{ productId: a.id, finalCount: 2 }]);
+    await patch(id, { action: "reopen", reason: "x" });
+    await editInitial(id, [a.id, 5]);
+    expect((await discard(id, { reason: "x" })).status).toBe(200);
+    expect(await stockOf(a.id)).toBe(10);
+    await expectLedger(a.id, 10);
+  });
+
+  it("[RN-I09] abrir una jornada pasada no se bloquea por un producto que otra posterior ya contó", async () => {
+    await openId(cocina.id, [{ productId: a.id, initialCount: 10 }]);
+    await move({ productId: a.id, type: "EXIT", quantity: 8 });
+    const d = new Date(`${today}T12:00:00Z`);
+    d.setUTCDate(d.getUTCDate() - 1);
+    expect((await open(cocina.id, [{ productId: a.id, initialCount: 1 }], d.toISOString().slice(0, 10))).status).toBe(201);
+    expect(await stockOf(a.id)).toBe(2);
+    await expectLedger(a.id, 10);
+  });
+});
+
 describe("Sin sesión", () => {
   it("[RN-I07] todas las acciones responden 401", async () => {
     const id = await openId(cocina.id, [{ productId: a.id, initialCount: 10 }]);

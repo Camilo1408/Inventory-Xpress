@@ -5,6 +5,7 @@ import { isBottleTrackedSlug, isBottleLevel, isShotsCopeoTrackedSlug } from "@/l
 import { audit, auditInTx } from "@/lib/audit";
 import { bulkUpdate } from "@/lib/bulk-update";
 import { isUniqueViolation } from "@/lib/http-error";
+import { rejectNegativeCount } from "@/lib/negative-count";
 import { roundQty } from "@/lib/quantity";
 import { writeTx } from "@/lib/write-tx";
 import { NextRequest, NextResponse } from "next/server";
@@ -220,10 +221,19 @@ async function handlePost(req: NextRequest) {
       // historial global. Se compara contra el stock de INICIO del día (no el actual):
       // los movimientos ya registrados hoy entran al esperado por su cuenta.
       const opening = await openingStocks(inventory.items.map((i) => i.productId), date, tx);
-      const adjusted = inventory.items
+      const counted = inventory.items
         .filter((i) => !isBottleTrackedSlug(loaded.slugByProduct.get(i.productId))) // las botellas no tocan stock
-        .map((item) => ({ item, delta: roundQty(item.initialCount - (opening.get(item.productId) ?? item.product.currentStock)) }))
-        .filter(({ delta }) => delta !== 0);
+        .map((item) => ({ item, delta: roundQty(item.initialCount - (opening.get(item.productId) ?? item.product.currentStock)) }));
+      const adjusted = counted.filter(({ delta }) => delta !== 0);
+
+      // Jornada de una fecha pasada: lo que otra posterior ya contó conserva su stock (RN-I09).
+      const later = await laterDailies(counted.map(({ item }) => item.productId), date, tx);
+      await rejectNegativeCount(tx, "abrir la jornada", date, counted
+        .filter(({ item }) => !later.recount.has(item.productId))
+        .map(({ item, delta }) => ({
+          productId: item.productId, name: item.product.name, unit: item.product.unit,
+          stock: roundQty(item.product.currentStock + delta),
+        })));
 
       if (adjusted.length > 0) {
         await tx.stockMovement.createMany({
@@ -243,8 +253,6 @@ async function handlePost(req: NextRequest) {
             };
           }),
         });
-        // Jornada de una fecha pasada: lo que otra posterior ya contó conserva su stock (RN-I09).
-        const later = await laterDailies(adjusted.map(({ item }) => item.productId), date, tx);
         await compensateLater(tx, later, adjusted.map(({ item, delta }) => ({ productId: item.productId, delta })), { userId, userName, date });
         await bulkUpdate(tx, "Product", ["currentStock"], adjusted
           .filter(({ item }) => !later.recount.has(item.productId))

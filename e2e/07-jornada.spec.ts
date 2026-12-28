@@ -92,8 +92,7 @@ test("un empleado abre y cierra, pero no descarta ni reabre", async ({ page, bro
   await employee.context().close();
 });
 
-test("un conteo inicial que no alcanza para las salidas del día avisa, pero no bloquea", async ({ page }) => {
-  const watch = watchPage(page);
+test("corregir el conteo inicial por debajo de las salidas del día se rechaza y dice por qué", async ({ page }) => {
   await login(page, "superadmin");
   const cat = await newCategory(page, "Negativo");
   await cat.entry(10);
@@ -102,7 +101,7 @@ test("un conteo inicial que no alcanza para las salidas del día avisa, pero no 
   await cat.row.getByRole("textbox").fill("1"); // 1 + 10 − 6 = 5: no hay aviso
   await page.getByRole("button", { name: "Iniciar inventario del día" }).click();
   await expect(page.getByRole("button", { name: "Confirmar y ajustar stock" })).toBeVisible();
-  await expect(page.getByText(/quedará en/)).toHaveCount(0);
+  await expect(page.getByText(/quedaría en/)).toHaveCount(0);
   await page.getByRole("button", { name: "Confirmar y ajustar stock" }).click();
   await expect(page.getByText("Inventario del día iniciado")).toBeVisible();
   expect(await cat.stock()).toBe(5);
@@ -113,15 +112,19 @@ test("un conteo inicial que no alcanza para las salidas del día avisa, pero no 
   await page.getByRole("button", { name: "Editar conteo inicial" }).click();
   const dialog = page.getByRole("dialog");
   await dialog.getByRole("textbox").fill("0");
-  await expect(dialog.getByText(/quedará en -1/)).toBeVisible();
+  await expect(dialog.getByText(/quedaría en -1/)).toBeVisible();
+  await dialog.getByRole("button", { name: "Guardar corrección" }).click();
+  await expect(dialog.getByText(/No se puede guardar la corrección: Harina .* quedaría en -1 kg \(salidas registradas: 11 kg\)/)).toBeVisible();
+  expect(await cat.stock()).toBe(0);
+
+  // El diálogo conserva lo escrito: se corrige y se guarda.
+  await dialog.getByRole("textbox").fill("2");
   await dialog.getByRole("button", { name: "Guardar corrección" }).click();
   await expect(page.getByText("Conteo inicial corregido")).toBeVisible();
-  await expect(page.getByText("Stock en negativo")).toBeVisible();
-  expect(await cat.stock()).toBe(-1);
-  watch.expectClean();
+  expect(await cat.stock()).toBe(1);
 });
 
-test("abrir con menos de lo que ya salió avisa antes de confirmar", async ({ page }) => {
+test("abrir contando menos de lo que ya salió se rechaza y deja corregir el conteo", async ({ page }) => {
   await login(page, "superadmin");
   const cat = await newCategory(page, "Apertura");
   await open(page, cat); // cuenta 8 donde había 0
@@ -136,8 +139,14 @@ test("abrir con menos de lo que ya salió avisa antes de confirmar", async ({ pa
   await expect(page.getByRole("button", { name: "Iniciar inventario del día" })).toBeVisible();
   await cat.row.getByRole("textbox").fill("2"); // 2 − 6
   await page.getByRole("button", { name: "Iniciar inventario del día" }).click();
-  await expect(page.getByRole("dialog").getByText(/quedará en -4/)).toBeVisible();
+  await expect(page.getByRole("dialog").getByText(/quedaría en -4/)).toBeVisible();
   await page.getByRole("button", { name: "Confirmar y ajustar stock" }).click();
-  await expect(page.getByText("Stock en negativo")).toBeVisible();
-  expect(await cat.stock()).toBe(-4);
+  await expect(page.getByRole("dialog").getByText(/No se puede abrir la jornada: Harina/)).toBeVisible();
+
+  await page.getByRole("button", { name: "Volver y revisar" }).click();
+  await cat.row.getByRole("textbox").fill("6");
+  await page.getByRole("button", { name: "Iniciar inventario del día" }).click();
+  await page.getByRole("button", { name: "Confirmar y ajustar stock" }).click();
+  await expect(page.getByText("Inventario del día iniciado")).toBeVisible();
+  expect(await cat.stock()).toBe(0);
 });
