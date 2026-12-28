@@ -42,10 +42,13 @@ yarn-error.log*
 *.db
 *.db-shm
 *.db-wal
+*.db-journal
 
 # Backups de BD generados localmente (los reales viven como artifacts de Actions)
 /backups/
 *.sql.gpg
+# Copias descifradas: nunca deben llegar a este repositorio, que es público
+/backup*.sql
 .provision.sql
 
 # Prisma generated client (se regenera con prisma generate)

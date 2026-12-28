@@ -15,6 +15,7 @@
  */
 import { createClient } from "@libsql/client";
 import { readFileSync } from "node:fs";
+import { restoreLocal } from "./lib/dump.mjs";
 
 const url = process.env.RESTORE_URL;
 const authToken = process.env.RESTORE_TOKEN;
@@ -33,7 +34,8 @@ const sql = readFileSync(file, "utf8");
 const db = createClient({ url, authToken });
 
 async function main() {
-  await db.executeMultiple(sql);
+  if (url.startsWith("file:")) await restoreLocal(db, sql);
+  else await db.executeMultiple(sql); // remota: todo o nada, en una sola transacción
   const res = await db.execute(
     "SELECT COUNT(*) AS c FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE 'libsql_%'"
   );

@@ -1,7 +1,7 @@
 /**
  * Prueba de integridad de un dump .sql (generado por scripts/db-dump.mjs).
  * OFFLINE y no destructivo respecto a producción: restaura el dump en una base
- * LOCAL temporal y verifica que sea restaurable y completo, comparando los
+ * local en memoria y verifica que sea restaurable y completo, comparando los
  * conteos reales contra los esperados que el dump embebe en sus comentarios
  * (`-- Tabla: <nombre> (<N> filas)`).
  *
@@ -12,7 +12,8 @@
  *   node scripts/db-verify.mjs <archivo-dump.sql>
  */
 import { createClient } from "@libsql/client";
-import { readFileSync, rmSync } from "node:fs";
+import { readFileSync } from "node:fs";
+import { restoreLocal } from "./lib/dump.mjs";
 
 const file = process.argv[2];
 if (!file) {
@@ -38,18 +39,11 @@ if (expected.size === 0) {
   process.exit(1);
 }
 
-// Base local temporal única (no toca producción ni la nube).
-const tmp = `.verify-${process.pid}-${Date.now()}.db`;
-const db = createClient({ url: `file:${tmp}` });
-
-function cleanup() {
-  for (const suffix of ["", "-shm", "-wal"]) {
-    try { rmSync(tmp + suffix, { force: true }); } catch { /* noop */ }
-  }
-}
+// En memoria: no toca producción ni deja en disco una copia de los datos.
+const db = createClient({ url: ":memory:" });
 
 async function main() {
-  await db.executeMultiple(sql);
+  await restoreLocal(db, sql);
 
   const problems = [];
   let actualTotal = 0;
@@ -83,5 +77,4 @@ main()
   .catch((e) => {
     console.error(`::error::ERROR restaurando ${file} para verificar: ${e.message}`);
     process.exitCode = 1;
-  })
-  .finally(cleanup);
+  });

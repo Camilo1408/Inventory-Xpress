@@ -57,6 +57,6 @@ Primero que el restaurante pueda trabajar; después la causa. Anota la hora y lo
 
 1. Detener el uso del sistema: lo que se registre ahora se perdería al restaurar.
 2. Revisar primero el Point-in-Time Recovery de Turso, que llega más cerca del momento. Si no
-   alcanza, usar el backup del domingo.
+   alcanza, usar el backup de la última madrugada.
 3. Restaurar siempre en una base **nueva**, nunca sobre la actual: `docs/BACKUP.md`. Comprobarla con
    el simulacro y solo entonces apuntar a ella las variables del cliente en Vercel.

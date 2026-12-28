@@ -36,6 +36,7 @@ jobs:
           node scripts/test-check-client-branches.mjs
           node scripts/test-promote-client.mjs
           node scripts/test-migration-request.mjs
+          node scripts/test-backup-storage.mjs
 
       - name: Ninguna rama de cliente divergió de main
         run: node scripts/check-client-branches.mjs
