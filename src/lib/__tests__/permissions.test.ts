@@ -65,10 +65,13 @@ describe("claves globales", () => {
     expect(helper(user([INV.VIEW]))).toBe(false);
   });
 
-  it.each(helpers)("[RN-I07] %s: el rol no sustituye a la clave, ni siquiera PROPRIETARY", (_key, helper) => {
-    for (const role of ["PROPRIETARY", "SUPERADMIN", "ADMIN"]) {
-      expect(helper(user([INV.VIEW], role))).toBe(false);
-    }
+  it.each(helpers)("[RN-I07] %s: el rol no sustituye a la clave, salvo PROPRIETARY", (_key, helper) => {
+    for (const role of ["SUPERADMIN", "ADMIN"]) expect(helper(user([INV.VIEW], role))).toBe(false);
+    expect(helper(user([INV.VIEW], "PROPRIETARY"))).toBe(true);
+  });
+
+  it.each(helpers)("[NEG] %s: un PROPRIETARY sin acceso al inventario no puede nada", (_key, helper) => {
+    expect(helper(user([], "PROPRIETARY", false))).toBe(false);
   });
 
   it("[NEG] sin usuario no se concede nada", () => {
