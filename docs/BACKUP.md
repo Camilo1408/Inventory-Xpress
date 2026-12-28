@@ -131,10 +131,11 @@ Comprueba que un backup sirve sin tocar ninguna base remota. Hacerlo dos veces a
 cambio grande. En PowerShell, desde la raíz del repositorio:
 
 1. Descargar el `.gpg` del cliente desde la última rama `diario/` y dejarlo en la carpeta.
-2. Descifrarlo. Sin `--passphrase`, GPG pide la clave y no queda en el historial:
+2. Descifrarlo. GPG viene con Git, pero PowerShell no lo encuentra por su nombre. Pide la clave en
+   la terminal y no queda en el historial:
 
    ```powershell
-   gpg --output backup.sql --decrypt backup-cucina-dei-fiori-YYYY-MM-DD.sql.gpg
+   & "C:\Program Files\Git\usr\bin\gpg.exe" --pinentry-mode loopback --output backup.sql --decrypt backup-cucina-dei-fiori-YYYY-MM-DD.sql.gpg
    ```
 
 3. Correr el simulacro:
