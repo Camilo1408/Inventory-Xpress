@@ -9,6 +9,7 @@ vi.mock("../config", () => ({ config: { features } }));
 import {
   BOTTLE_LEVELS,
   addBottleEntry,
+  bottleForStock,
   bottleLevelOrder,
   bottleStock,
   emptyOpenBottle,
@@ -20,6 +21,18 @@ import {
 
 beforeEach(() => {
   features.cocktails = true;
+});
+
+describe("bottleForStock", () => {
+  it("[RN-I04] siempre reconstruye el stock pedido y conserva la botella abierta si alcanza", () => {
+    for (const level of ["half", null]) {
+      for (const stock of [0, 1, 4]) {
+        const back = bottleForStock(level, stock);
+        expect(bottleStock(back.level, back.reserve)).toBe(stock);
+        expect(back.level).toBe(stock > 0 ? level : null);
+      }
+    }
+  });
 });
 
 describe("bottleStock", () => {

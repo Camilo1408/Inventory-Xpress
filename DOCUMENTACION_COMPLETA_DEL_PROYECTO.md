@@ -580,7 +580,11 @@ Los conteos admiten **fracciones** (`1/2`, `7 1/2`, `0.5`; ver `parseCount` en e
 Sobre una **jornada abierta** hay dos acciones adicionales gobernadas por la clave `:edit` de
 la categoría (`canDailyCategory(user, slug, "edit")`, misma que reabrir; con fallback por rol
 admin): **Editar conteo inicial** (vuelve al formulario de apertura para corregir) y
-**Descartar jornada** (elimina la jornada del día). La vista de cierre muestra por producto
+**Descartar jornada** (elimina la jornada y revierte lo que ajustó en el stock: la apertura y, si
+fue reabierta, también su cierre; los movimientos manuales se conservan). Los productos que una
+jornada posterior ya contó conservan su stock, porque viene de ese conteo. Responde **409** si
+revertir el cierre dejaría un producto en negativo. En los licores la reserva se recalcula y el nivel queda
+en el último contado. La vista de cierre muestra por producto
 `Inicial · Entradas reg. · Salidas reg. · Entrada/Salida NR · Esperado · Conteo real`, donde
 la columna **Esperado = inicial + entradas registradas − salidas registradas**. Cuentan los
 movimientos **manuales** del día (`source = null`) de los tres tipos: `ENTRY` y los

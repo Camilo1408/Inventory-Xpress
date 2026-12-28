@@ -472,6 +472,70 @@ describe("Reabrir, corregir el conteo inicial y descartar", () => {
     expect(await prisma.auditLog.count({ where: { action: "daily.delete" } })).toBe(1);
   });
 
+  it("[RN-I01] descartar una jornada reabierta revierte también su cierre", async () => {
+    const id = await openId(cocina.id, [{ productId: a.id, initialCount: 12 }, { productId: b.id, initialCount: 5 }]); // a: +2
+    await move({ productId: a.id, type: "EXIT", quantity: 1 }); // el movimiento del día se conserva
+    await close(id, [
+      { productId: a.id, finalCount: 7 }, // faltan 4
+      { productId: b.id, finalCount: 9, entryReason: "Pedido", entryTime: "10:00" }, // sobran 4
+    ]);
+    await patch(id, { action: "reopen", reason: "Conteo equivocado" });
+
+    expect((await discard(id, { reason: "Empezar de cero" })).status).toBe(200);
+    expect(await stockOf(a.id)).toBe(9);
+    expect(await stockOf(b.id)).toBe(5);
+    expect(await autoMovements(a.id)).toEqual([]);
+    await expectLedger(a.id, 10);
+    await expectLedger(b.id, 5);
+    // Volver a abrir parte de lo que había.
+    expect((await open(cocina.id, [{ productId: a.id, initialCount: 10 }, { productId: b.id, initialCount: 5 }])).status).toBe(201);
+    expect(await autoMovements(a.id)).toEqual([]);
+  });
+
+  it("[RN-I04] al descartar una jornada reabierta, la reserva del licor vuelve a cuadrar con su stock", async () => {
+    const bottle = () => prisma.product.findUniqueOrThrow({ where: { id: ron.id } });
+    for (const [bottleLevel, reserveBottles, reserve] of [["quarter", 0, 2], [null, 0, 3], ["full", 5, 2]] as const) {
+      const id = await openId(barra.id, [{ productId: ron.id }]);
+      await close(id, [{ productId: ron.id, bottleLevel, reserveBottles }]);
+      await patch(id, { action: "reopen", reason: "x" });
+      expect((await discard(id, { reason: "x" })).status).toBe(200);
+      // El nivel es el último que alguien contó: el anterior no se guarda.
+      expect(await bottle()).toMatchObject({ currentStock: 3, reserveBottles: reserve, bottleLevel });
+      await expectLedger(ron.id, 3);
+      await prisma.product.update({ where: { id: ron.id }, data: { bottleLevel: "half", reserveBottles: 2 } });
+    }
+  });
+
+  it("[RN-I01] un producto que una jornada posterior ya contó conserva su stock al descartar", async () => {
+    const yesterday = new Date(`${today}T12:00:00Z`);
+    yesterday.setUTCDate(yesterday.getUTCDate() - 1);
+    const items = [{ productId: a.id, initialCount: 12 }, { productId: b.id, initialCount: 5 }];
+    const res = await open(cocina.id, items, yesterday.toISOString().slice(0, 10));
+    const id = (await res.json()).inventory.id;
+    await close(id, [{ productId: a.id, finalCount: 8 }, { productId: b.id, finalCount: 3 }]);
+    await openId(cocina.id, [{ productId: a.id, initialCount: 8 }]); // hoy solo se contó `a`
+    await patch(id, { action: "reopen", reason: "x" });
+
+    expect((await discard(id, { reason: "x" })).status).toBe(200);
+    expect(await stockOf(a.id)).toBe(8);
+    expect(await stockOf(b.id)).toBe(5);
+    await expectLedger(a.id, 10);
+    await expectLedger(b.id, 5);
+  });
+
+  it("[NEG] no se descarta si dejaría un producto en negativo, y dice cuál", async () => {
+    const id = await openId(cocina.id, [{ productId: b.id, initialCount: 5 }]);
+    await close(id, [{ productId: b.id, finalCount: 9, entryReason: "Pedido", entryTime: "10:00" }]);
+    await patch(id, { action: "reopen", reason: "x" });
+    await move({ productId: b.id, type: "EXIT", quantity: 7 }); // stock 2; sin el cierre serían −2
+
+    const rejected = await discard(id, { reason: "x" });
+    expect(rejected.status).toBe(409);
+    expect((await rejected.json()).error).toContain("Panna cotta");
+    expect(await stockOf(b.id)).toBe(2);
+    await expectLedger(b.id, 5);
+  });
+
   it("[NEG] una jornada cerrada no se descarta", async () => {
     const id = await openId(cocina.id, [{ productId: a.id, initialCount: 10 }]);
     await close(id, [{ productId: a.id, finalCount: 8 }]);

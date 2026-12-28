@@ -1615,8 +1615,9 @@ function OpenView({
               Descartar jornada
             </DialogTitle>
             <DialogDescription>
-              Se eliminará el registro de esta jornada abierta y se revertirá cualquier ajuste de
-              stock hecho al abrirla. Esta acción no se puede deshacer. Quedará registrada en auditoría.
+              Se eliminará el registro de esta jornada y se revertirá lo que ajustó en el
+              stock{inventory.reopenedBy ? ", incluido su cierre anterior" : " al abrirla"}. Los
+              movimientos registrados a mano se conservan. Esta acción no se puede deshacer. Quedará registrada en auditoría.
             </DialogDescription>
           </DialogHeader>
           <div className="space-y-1.5">
