@@ -2,6 +2,7 @@
   "name": "inventario-restaurante",
   "version": "0.1.0",
   "private": true,
+  "license": "PolyForm-Noncommercial-1.0.0",
   "scripts": {
     "dev": "next dev",
     "build": "node scripts/verify-client-flags.mjs && prisma generate && next build",
