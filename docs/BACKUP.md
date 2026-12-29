@@ -28,7 +28,11 @@ diario de las bases → Run workflow**).
    [`Inventory-Xpress-Backups`](https://github.com/Camilo1408/Inventory-Xpress-Backups) con
    [`store-backup.sh`](../scripts/store-backup.sh), cada copia en su propia rama
    (`diario/AAAA-MM-DD`), y borra las vencidas.
-4. Si **cualquier** paso falla (dump, prueba o cifrado), el job `notify-failure`
+4. Guarda las **fotos nuevas de los productos** ([`backup-photos.mjs`](../scripts/backup-photos.mjs)).
+   Viven en Vercel Blob, no en la base. Cada foto se descarga una sola vez, se cifra con la misma
+   passphrase y se acumula en la rama `fotos/<cliente>`. Esa rama no se depura: una copia vieja de la
+   base puede necesitar una foto que hoy ya no se usa.
+5. Si **cualquier** paso falla (dump, prueba, cifrado o fotos), el job `notify-failure`
    abre un **issue de GitHub** con el detalle.
 
 ## Secrets requeridos (GitHub → Settings → Secrets and variables → Actions)
@@ -122,6 +126,28 @@ RESTORE_URL="file:./verify.db" RESTORE_CONFIRM=si \
 ```
 
 El header del dump (`-- Tabla: X (N filas)`) indica los conteos esperados por tabla.
+
+---
+
+## Restaurar las fotos
+
+Solo hace falta si se perdió el almacén de Vercel Blob; restaurar la base no toca las fotos.
+
+1. En el repositorio privado, elegir la rama `fotos/<cliente>` y descargarla completa (**Code →
+   Download ZIP**). Descomprimirla.
+2. Restaurar el backup de la base en un archivo local (sección anterior): de ahí sale qué foto es de
+   cada producto.
+3. Descifrarlas. Quedan con la ruta que tenían en el almacén (`products/...`):
+
+   ```bash
+   BACKUP_GPG_PASSPHRASE="TU_PASSPHRASE" \
+     node scripts/restore-photos.mjs verify.db carpeta-con-los-gpg fotos-restauradas
+   ```
+
+4. Subirlas al almacén con esas mismas rutas y sin sufijo aleatorio. Si el almacén es el mismo, las
+   direcciones guardadas en los productos vuelven a servir; si es uno nuevo, hay que cambiar el
+   dominio en `Product.imageUrl`.
+5. Borrar `verify.db` y las carpetas descifradas.
 
 ---
 

@@ -6,6 +6,7 @@ import { audit, auditInTx } from "@/lib/audit";
 import { HttpError } from "@/lib/http-error";
 import { rejectNegativeCount } from "@/lib/negative-count";
 import { roundQty } from "@/lib/quantity";
+import { formatStock } from "@/lib/utils";
 import type { Prisma } from "@/generated/prisma/client";
 import { bulkUpdate } from "@/lib/bulk-update";
 import { planBottleClose, planNumericClose, type CloseStock } from "@/lib/daily-close";
@@ -332,7 +333,7 @@ async function handlePatch(
       // Resolver qué productos del inventario son de control por botella (slug de su subcategoría).
       const invProducts = await tx.product.findMany({
         where: { id: { in: inventory.items.map((i) => i.productId) } },
-        select: { id: true, name: true, category: { select: { slug: true } } },
+        select: { id: true, name: true, unit: true, category: { select: { slug: true } } },
       });
       const bottleProductIds = new Set(
         invProducts.filter((p) => isBottleTrackedSlug(p.category?.slug)).map((p) => p.id)
@@ -465,8 +466,14 @@ async function handlePatch(
         });
 
       // Las entradas no registradas exigen motivo y hora de ingreso (trazabilidad).
-      if (computed.some((c) => c.e > 0 && (!c.entryReason || !c.entryTime))) {
-        throw new HttpError(400, "Las entradas no registradas requieren motivo y hora de ingreso");
+      const unjustified = computed.find((c) => c.e > 0 && (!c.entryReason || !c.entryTime));
+      if (unjustified) {
+        const product = invProducts.find((p) => p.id === unjustified.item.productId);
+        throw new HttpError(
+          400,
+          `${product?.name ?? "Un producto"} queda con una entrada no registrada de ${formatStock(unjustified.e, product?.unit ?? "")}: ` +
+            "escribe su motivo y hora, o revisa el conteo real y la salida no registrada.",
+        );
       }
 
       // Movimientos que deja el cierre. Recerrar edita los del cierre anterior (preserva el id y

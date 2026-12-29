@@ -1179,12 +1179,13 @@ function OpenView({
         const manualEntry = entryNum ?? 0;
         const manualExit  = exitNum  ?? 0;
 
-        // Diferencia que falta explicar tras aplicar las NR manuales (solo si ya
-        // se ingresó el conteo real). El lado que el usuario NO ingresó la absorbe:
+        // Diferencia que falta explicar tras aplicar las NR manuales. Un conteo vacío se envía
+        // como 0: si la salida NR supera lo que había, la entrada que falta se pide ya; el
+        // faltante, en cambio, no se muestra hasta que se escriba el conteo. El lado que el usuario NO ingresó la absorbe:
         // sobrante → entrada NR, faltante → salida NR. Así nunca queda residual.
-        const gap = finalEntered ? roundQty(finalNum - (expected + manualEntry - manualExit)) : 0;
+        const gap = roundQty(finalNum - (expected + manualEntry - manualExit));
         const autoEntry = entryNum === null && gap > 0 ? gap : 0;
-        const autoExit  = exitNum  === null && gap < 0 ? -gap : 0;
+        const autoExit  = finalEntered && exitNum === null && gap < 0 ? -gap : 0;
 
         const effEntry = entryNum ?? autoEntry;
         const effExit  = exitNum  ?? autoExit;

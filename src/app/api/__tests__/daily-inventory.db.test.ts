@@ -212,6 +212,20 @@ describe("Cierre de jornada", () => {
     expect((await prisma.dailyInventory.findUniqueOrThrow({ where: { id } })).status).toBe("closed");
   });
 
+  it("[NEG] una salida NR mayor que lo que había dice de qué producto es y por qué no cuadra", async () => {
+    const id = await openId(cocina.id, [{ productId: a.id, initialCount: 4 }, { productId: b.id, initialCount: 5 }]);
+    const res = await close(id, [
+      { productId: a.id, finalCount: 0, unregisteredExit: 5 },
+      { productId: b.id, finalCount: 5 },
+    ]);
+    expect(res.status).toBe(400);
+    const { error } = await res.json();
+    const { name } = await prisma.product.findUniqueOrThrow({ where: { id: a.id } });
+    expect(error).toContain(name);
+    expect(error).toMatch(/entrada no registrada de 1 .*motivo y (la )?hora/);
+    expect(await prisma.dailyInventory.findUniqueOrThrow({ where: { id } })).toMatchObject({ status: "open" });
+  });
+
   it("[NEG] un sobrante exige motivo y hora: sin ellos responde 400 y la jornada sigue abierta", async () => {
     const id = await openId(cocina.id, [{ productId: a.id, initialCount: 10 }]);
     expect((await close(id, [{ productId: a.id, finalCount: 12 }])).status).toBe(400);

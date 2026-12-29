@@ -351,7 +351,10 @@ Con la jornada **En curso**, cada producto muestra una fila con:
   registradas**. Cuenta todos los movimientos que usted registró ese día, incluidos los
   **ajustes** (un ajuste positivo suma como entrada y uno negativo resta como salida); **no**
   cuenta las NR. Es la referencia contra la que se compara su conteo físico.
-- **Conteo real:** lo que usted cuenta físicamente al cierre.
+- **Conteo real:** lo que usted cuenta físicamente al cierre. Si lo deja vacío, cuenta como **0**.
+
+> Si escribe una **Salida NR** mayor que lo que había, sobra una diferencia que solo se explica con
+> una entrada: el sistema le pide el motivo y la hora. Si no hubo tal entrada, corrija la salida.
 
 Pasos: ingrese el **conteo real** de cada producto (y, si aplica, las entradas/salidas NR con
 su motivo) → presione **Cerrar**. Si el conteo real difiere del esperado, el sistema ajusta el

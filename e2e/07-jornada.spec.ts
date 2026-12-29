@@ -62,6 +62,27 @@ test("abrir, cerrar, reabrir y volver a cerrar una jornada deja el stock en el c
   watch.expectClean();
 });
 
+test("una salida NR mayor que lo que había pide justificar la diferencia, aunque el conteo esté vacío", async ({ page }) => {
+  await login(page, "superadmin");
+  const cat = await newCategory(page, "Vacío");
+  await open(page, cat);
+  // Había 8, se escriben 9 de salida y el conteo queda vacío, que cuenta como 0: falta explicar 1.
+  await cat.row.getByRole("textbox").nth(1).fill("9");
+  await expect(page.getByText(/Justifica la entrada NR de Harina .*\+1/)).toBeVisible();
+  await page.getByRole("button", { name: "Confirmar y cerrar jornada" }).click();
+  await expect(page.getByText(/Justifica la entrada no registrada de Harina/)).toBeVisible();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+
+  // Corregida la salida, cierra sin pedir nada más.
+  await cat.row.getByRole("textbox").nth(1).fill("8");
+  await expect(page.getByText(/Justifica la entrada NR de Harina/)).toHaveCount(0);
+  await cat.row.getByRole("textbox").last().fill("0");
+  await page.getByRole("button", { name: "Confirmar y cerrar jornada" }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Confirmar y cerrar" }).click();
+  await expect(page.getByText("Jornada cerrada correctamente")).toBeVisible();
+  expect(await cat.stock()).toBe(0);
+});
+
 test("descartar una jornada abierta devuelve el stock y deja volver a abrirla", async ({ page }) => {
   await login(page, "superadmin");
   const cat = await newCategory(page, "Descarte");

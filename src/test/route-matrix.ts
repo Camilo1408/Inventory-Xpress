@@ -34,7 +34,7 @@ const PUBLIC: Record<string, string> = {
 const item = { productId: "prod" };
 
 /** Clave: "<ruta> <MÉTODO>", con un sufijo libre tras "#" para probar variantes. */
-const MATRIX: Record<string, Entry> = {
+export const MATRIX: Record<string, Entry> = {
   "admin/users GET": { allow: SUPER },
   "admin/users POST": { allow: SUPER, body: {} },
   "admin/users/[id] PATCH": { allow: SUPER, id: "u-otro", body: { name: "x" } },
