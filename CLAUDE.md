@@ -204,6 +204,8 @@ y a `.env.example`; `env.test.ts` lo exige.
 
 ## Reglas No Negociables
 
+Aplican a **todo cambio futuro**: seguridad, robustez y escalabilidad no son opcionales.
+
 1. **TypeScript strict sin `any`.** El contrato de integración depende de tipos correctos en el JWT payload.
 2. **`currentStock` solo se modifica dentro de una transacción Prisma** que también crea el `StockMovement`. Nunca actualizar el stock sin registro del movimiento.
    **Leer, validar y escribir van juntos en `writeTx` (`src/lib/write-tx.ts`) y lo primero es
@@ -239,3 +241,11 @@ y a `.env.example`; `env.test.ts` lo exige.
 9. **Las ramas `client/<slug>` son punteros de release: nunca reciben commits propios.**
    Solo avanzan por fast-forward desde `main` (`scripts/promote-client.mjs`). Toda diferencia
    entre clientes va por env var/feature flag declarado en `clients/registry.json`.
+10. **Ninguna consulta por producto.** Pantallas, reportes y cierres hacen los mismos viajes a la base con 10 que
+    con 100 productos: `escalabilidad.db.test.ts` lo mide en todos los GET de la matriz y al abrir y cerrar jornadas.
+11. **Toda pantalla cabe en un celular de 375 px**, donde se hace el conteo. `e2e/10-celular-y-cabeceras.spec.ts` lee
+    las carpetas de `src/app`: una pantalla nueva entra sola.
+12. **Lo que la pantalla calcula y lo que el servidor calcula debe coincidir**, y un rechazo dice de qué producto es
+    y cómo corregirlo.
+13. **Los mínimos solo suben.** Cobertura y mutación no se bajan para que pase el CI, y no se saltan pruebas (`skip`).
+14. **Un dato que vive fuera de la base también se respalda** (hoy, las fotos: `scripts/backup-photos.mjs`).

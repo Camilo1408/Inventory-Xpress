@@ -62,6 +62,9 @@ jobs:
       - name: Volcado y restauración de backups
         run: node scripts/test-dump.mjs
 
+      - name: Respaldo y restauración de las fotos
+        run: node scripts/test-backup-photos.mjs
+
       - name: Build de producción
         run: pnpm build
 

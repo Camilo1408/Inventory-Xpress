@@ -3,6 +3,7 @@
 # (sin historia común: borrar la rama borra la copia y el repositorio no crece sin límite).
 #
 #   store-backup.sh guardar <carpeta> <rama>   sube los .gpg de la carpeta a esa rama
+#   store-backup.sh fotos                      guarda las fotos nuevas (ver backup-photos.mjs)
 #   store-backup.sh depurar                    borra las copias diarias vencidas (ver backup-retention.mjs)
 #
 # Env: BACKUP_REPO_KEY  llave de despliegue que solo abre ese repositorio
@@ -51,5 +52,8 @@ case "${1:-}" in
       echo "Borrada por antigüedad: $b"
     done < "$TMP/vencidas"
     ;;
-  *) echo "Uso: store-backup.sh guardar <carpeta> <rama> | depurar"; exit 1 ;;
+  fotos)
+    BACKUP_REMOTE="$REMOTE" node "$HERE/backup-photos.mjs"
+    ;;
+  *) echo "Uso: store-backup.sh guardar <carpeta> <rama> | fotos | depurar"; exit 1 ;;
 esac

@@ -15,6 +15,9 @@ El CI ("Tipos, lint, pruebas y build") ya es obligatorio para hacer merge.
 - [ ] Toda ruta nueva o modificada verifica el permiso antes de tocar la base (regla 4).
 - [ ] Todo cuerpo de petición pasa por `parseBody(req, schema)`; nada de `req.json() as` (regla 4).
 - [ ] `currentStock` solo cambia dentro de una transacción con su `StockMovement` (regla 2).
+- [ ] Ninguna consulta por producto (regla 10); las pantallas nuevas caben en 375 px (regla 11).
+- [ ] No bajé los mínimos de cobertura ni de mutación, ni salté pruebas (regla 13).
+- [ ] Si guarda archivos fuera de la base: entran al backup (regla 14).
 - [ ] Sin `any`, sin secretos ni contraseñas en código, docs o pruebas.
 - [ ] Hay pruebas que fallarían sin este cambio (o explico por qué no aplica).
 - [ ] Si cambia el esquema: script de migración idempotente, aplicado en el demo antes del merge.

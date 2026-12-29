@@ -87,6 +87,14 @@ jobs:
           BACKUP_REPO_KEY: ${{ secrets.BACKUP_REPO_KEY }}
         run: bash scripts/store-backup.sh depurar
 
+      # Al final: si una foto falla, las bases ya quedaron guardadas y se abre el aviso igual.
+      - name: Guardar las fotos nuevas de los productos
+        env:
+          DB_TARGETS: ${{ secrets.DB_TARGETS }}
+          BACKUP_GPG_PASSPHRASE: ${{ secrets.BACKUP_GPG_PASSPHRASE }}
+          BACKUP_REPO_KEY: ${{ secrets.BACKUP_REPO_KEY }}
+        run: bash scripts/store-backup.sh fotos
+
   notify-failure:
     name: Alerta si el backup o su prueba falla
     needs: backup
@@ -114,7 +122,7 @@ jobs:
               '- `DB_TARGETS` (tokens válidos y no rotados/revocados; cubre a todos los clientes active del registro).',
               '- `BACKUP_GPG_PASSPHRASE` y `BACKUP_REPO_KEY` presentes.',
               '- Prueba de integridad: conteos por tabla del dump vs. restauración local.',
-              '- Logs del run para ver qué cliente/paso falló (dump, verify o cifrado).',
+              '- Logs del run para ver qué cliente/paso falló (dump, verify, cifrado o fotos).',
             ].join('\n');
             await github.rest.issues.create({
               owner: context.repo.owner,
